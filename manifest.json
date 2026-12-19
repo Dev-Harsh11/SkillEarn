@@ -1,0 +1,29 @@
+{
+  "name": "SkillEarn PWA",
+  "short_name": "SkillEarn",
+  "description": "Offline-first YouTube skill tracker, lecture-copy notes, AI DPP coach, spaced-repetition mistake bank, and portfolio exporter.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F7FB",
+  "theme_color": "#5A4BDA",
+  "categories": [
+    "education",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "./assets/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

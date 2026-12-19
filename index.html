@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/logo-192.png" />
+  <link rel="apple-touch-icon" href="./assets/logo-192.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#5A4BDA" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="description"
+    content="SkillEarn PWA — Offline-first YouTube skill tracker, lecture-copy notes, AI DPP coach, spaced-repetition mistake bank, and portfolio exporter." />
+  <title>SkillEarn</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+
+<body>
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <img class="brand-logo" src="./assets/logo-192.png" alt="SkillEarn" width="36" height="36" />
+        <div>
+          <div class="brand-title">SkillEarn</div>
+          <div class="brand-sub">Skill &amp; Study</div>
+        </div>
+      </div>
+
+      <nav class="nav-groups">
+        <div class="nav-group">
+          <div class="nav-group-label">LEARN</div>
+          <button class="nav-item active" data-view="home" type="button">
+            <span class="nav-icon" aria-hidden="true">⌂</span>
+            <span>Home / Study</span>
+          </button>
+          <button class="nav-item" data-view="skills" type="button">
+            <span class="nav-icon" aria-hidden="true">◈</span>
+            <span>My Skills</span>
+          </button>
+          <button class="nav-item" data-view="mistakes" type="button">
+            <span class="nav-icon" aria-hidden="true">↺</span>
+            <span>Mistake Bank</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">TOOLS</div>
+          <button class="nav-item" data-view="timer" type="button">
+            <span class="nav-icon" aria-hidden="true">◷</span>
+            <span>Focus Timer</span>
+          </button>
+          <button class="nav-item" data-view="portfolio" type="button">
+            <span class="nav-icon" aria-hidden="true">▤</span>
+            <span>Portfolio</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">SYSTEM</div>
+          <button class="nav-item" data-view="settings" type="button">
+            <span class="nav-icon" aria-hidden="true">⚙</span>
+            <span>Settings</span>
+          </button>
+          <button class="nav-item" data-view="help" type="button">
+            <span class="nav-icon" aria-hidden="true">?</span>
+            <span>Help &amp; SkillUp Tech</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="offline-badge" id="networkStatus">● Offline-Ready</div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-back-btn hidden" id="headerBackBtn" type="button" aria-label="Back">←</button>
+          <h1 class="view-title" id="viewTitle">Home / Study</h1>
+        </div>
+        <div class="topbar-right">
+          <div class="stat-pill streak-pill" id="streakPill" title="Daily Study Streak">🔥 0d</div>
+          <div class="stat-pill xp-pill" id="xpPill" title="Total XP">⚡ 0 XP</div>
+          <div class="stat-pill goal-pill" id="goalPill" title="Daily XP Goal">🎯 0/200</div>
+          <button class="icon-btn" id="themeToggleBtn" type="button" aria-label="Toggle Light/Dark Theme"
+            title="Toggle Theme">☾</button>
+          <button class="icon-btn" id="headerSettingsBtn" type="button" aria-label="Settings"
+            title="Settings">⚙</button>
+          <button class="icon-btn" id="headerHelpBtn" type="button" aria-label="Help"
+            title="Help & SkillUp Tech">?</button>
+        </div>
+      </header>
+
+      <main class="content-area" id="mainContent" tabindex="-1"></main>
+
+      <div class="resume-banner hidden" id="resumeBanner" role="region" aria-label="Resume Last Video">
+        <div class="resume-info">
+          <span class="resume-tag">RESUME LAST VIDEO</span>
+          <strong id="resumeTitle">Lesson Title</strong>
+          <small id="resumeMeta">Skill Name</small>
+        </div>
+        <div class="resume-actions">
+          <button class="btn btn-amber btn-sm" id="resumeBtn" type="button">Resume</button>
+          <button class="icon-btn btn-sm" id="dismissResumeBtn" type="button" aria-label="Dismiss">✕</button>
+        </div>
+      </div>
+
+      <footer class="app-footer">
+        <span><strong>SkillEarn</strong> · Playlist importer &amp; study tracker</span>
+        <button class="footer-link-btn" id="openFooterDialogBtn" type="button">CSV / getplaylistlink Info</button>
+      </footer>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" aria-label="Mobile Navigation">
+    <button class="bottom-nav-item active" data-view="home" type="button"><span>⌂</span><small>Home</small></button>
+    <button class="bottom-nav-item" data-view="skills" type="button"><span>◈</span><small>Skills</small></button>
+    <button class="bottom-nav-item" data-view="mistakes" type="button"><span>↺</span><small>Mistakes</small></button>
+    <button class="bottom-nav-item" data-view="timer" type="button"><span>◷</span><small>Timer</small></button>
+    <button class="bottom-nav-item" data-view="portfolio" type="button"><span>▤</span><small>Portfolio</small></button>
+    <button class="bottom-nav-item" data-view="settings" type="button"><span>⚙</span><small>Settings</small></button>
+    <button class="bottom-nav-item" data-view="help" type="button"><span>?</span><small>Help</small></button>
+  </nav>
+
+  <!-- Footer CSV / getplaylistlink Dialog -->
+  <div class="modal-backdrop hidden" id="footerInfoModal" role="dialog" aria-modal="true"
+    aria-labelledby="footerInfoTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="footerInfoTitle">SkillEarn CSV &amp; Playlist Guide</h2>
+        <button class="icon-btn" id="closeFooterInfoBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="field-hint" style="margin-top:0">
+          Add CSV file here in which we paste YT playlist link and video link—extract your playlist first on
+          <a href="https://getplaylistlink.com" target="_blank" rel="noopener noreferrer">getplaylistlink.com</a>,
+          download or copy the CSV (<code>number,title,url,duration,published</code>) or Markdown links, then import it
+          into SkillEarn.
+        </p>
+        <label class="field-label" for="footerCsvDropInput">Upload .csv File (Quick Import)</label>
+        <input type="file" id="footerCsvDropInput" accept=".csv,text/csv" class="input" />
+        <div class="modal-footer">
+          <a class="btn btn-secondary btn-sm" href="https://getplaylistlink.com" target="_blank"
+            rel="noopener noreferrer">Open getplaylistlink.com</a>
+          <button class="btn btn-primary btn-sm" id="footerAddSkillBtn" type="button">Add Skill / Paste</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Skill Modal -->
+  <div class="modal-backdrop hidden" id="addSkillModal" role="dialog" aria-modal="true" aria-labelledby="addSkillTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="addSkillTitle">Add Skill to SkillEarn</h2>
+        <button class="icon-btn" id="closeAddSkillBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="addSkillForm" class="modal-body">
+        <label class="field-label" for="skillNameInput">Skill Name</label>
+        <input class="input" id="skillNameInput" type="text" placeholder="e.g., Python Programming" required />
+
+        <label class="field-label" for="playlistUrlInput">YouTube Playlist URL (Optional)</label>
+        <input class="input" id="playlistUrlInput" type="url" placeholder="https://www.youtube.com/playlist?list=..." />
+
+        <label class="field-label" for="csvFileInput">Upload CSV File from getplaylistlink.com (Optional)</label>
+        <input class="input" id="csvFileInput" type="file" accept=".csv,text/csv" />
+
+        <label class="field-label" for="videoUrlsInput">Or Paste CSV, Markdown Links, or Video URLs (One per
+          line)</label>
+        <textarea class="textarea mono-area" id="videoUrlsInput" rows="6"
+          placeholder="1,Python Tutorial 1,https://www.youtube.com/watch?v=YYXdXT2l-Gg,00:15:29,2017-05-17&#10;[Python Tutorial 2](https://www.youtube.com/watch?v=k9TUPpGqYTo)&#10;https://youtu.be/khKv-8q7YmY"></textarea>
+        <p class="field-hint">Zero YouTube API key required. Supports CSV (number,title,url,duration,published),
+          Markdown [Title](URL), plain URLs, or playlist-only embeds.</p>
+
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelAddSkillBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Skill</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rename Skill Modal -->
+  <div class="modal-backdrop hidden" id="renameSkillModal" role="dialog" aria-modal="true"
+    aria-labelledby="renameSkillTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="renameSkillTitle">Rename Skill</h2>
+        <button class="icon-btn" id="closeRenameSkillBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="renameSkillForm" class="modal-body">
+        <input type="hidden" id="renameSkillId" />
+        <label class="field-label" for="renameSkillInput">New Skill Title</label>
+        <input class="input" id="renameSkillInput" type="text" required />
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelRenameSkillBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Update</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Gemini Key Prompt Modal -->
+  <div class="modal-backdrop hidden" id="geminiKeyModal" role="dialog" aria-modal="true"
+    aria-labelledby="geminiKeyTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="geminiKeyTitle">Gemini API Key Required</h2>
+        <button class="icon-btn" id="closeGeminiKeyBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="geminiKeyForm" class="modal-body">
+        <p class="field-hint">AI features (including SkillUp Tech) use your BYOK Google AI Studio key stored locally in
+          <code>localStorage</code>. Get one at <a href="https://aistudio.google.com/" target="_blank"
+            rel="noopener noreferrer">aistudio.google.com</a>.
+        </p>
+        <label class="field-label" for="modalGeminiKeyInput">Gemini API Key</label>
+        <input class="input" id="modalGeminiKeyInput" type="password" placeholder="AIza..." required />
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelGeminiKeyBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save &amp; Continue</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Portfolio Export Modal -->
+  <div class="modal-backdrop hidden" id="portfolioModal" role="dialog" aria-modal="true"
+    aria-labelledby="portfolioModalTitle">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h2 id="portfolioModalTitle">Proof-of-Work Portfolio Report</h2>
+        <button class="icon-btn" id="closePortfolioBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="row-gap">
+          <button class="btn btn-primary btn-sm" id="copyPortfolioMdBtn" type="button">Copy Markdown</button>
+          <button class="btn btn-secondary btn-sm" id="downloadPortfolioHtmlBtn" type="button">Download HTML</button>
+          <button class="btn btn-secondary btn-sm" id="printPortfolioBtn" type="button">Print / Save PDF</button>
+        </div>
+        <textarea class="textarea mono-area" id="portfolioOutput" rows="16" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+  <input type="file" id="backupFileInput" accept="application/json" class="hidden" />
+
+  <script src="./app.js"></script>
+</body>
+
+</html>
