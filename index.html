@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/logo-192.png" />
+  <link rel="apple-touch-icon" href="./assets/logo-192.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" id="metaThemeColor" content="#5A4BDA" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="description"
+    content="SkillEarn PWA — Offline-first YouTube skill tracker, lecture-copy notes, AI DPP coach, spaced-repetition mistake bank, and portfolio exporter." />
+  <title>SkillEarn</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+
+<body>
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <img class="brand-logo" src="./assets/logo-192.png" alt="SkillEarn logo" width="38" height="38" />
+        <div class="brand-text">
+          <div class="brand-title">SkillEarn</div>
+          <div class="brand-sub">Skill &amp; Study OS</div>
+        </div>
+      </div>
+
+      <nav class="nav-groups">
+        <div class="nav-group">
+          <div class="nav-group-label">LEARN</div>
+          <button class="nav-item active" data-view="home" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5"/><path d="M9 21v-6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6"/></svg>
+            </span>
+            <span>Home / Study</span>
+          </button>
+          <button class="nav-item" data-view="skills" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+            </span>
+            <span>My Skills</span>
+            <span class="nav-badge hidden" id="navSkillsCount">0</span>
+          </button>
+          <button class="nav-item" data-view="mistakes" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <span>Mistake Bank</span>
+            <span class="nav-badge badge-amber hidden" id="navMistakesDue">0</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">TOOLS</div>
+          <button class="nav-item" data-view="timer" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>
+            </span>
+            <span>Focus Timer</span>
+            <span class="nav-badge badge-green hidden" id="navTimerBadge"></span>
+          </button>
+          <button class="nav-item" data-view="portfolio" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+            </span>
+            <span>Portfolio</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">SYSTEM</div>
+          <button class="nav-item" data-view="settings" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </span>
+            <span>Settings</span>
+          </button>
+          <button class="nav-item" data-view="help" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </span>
+            <span>Help &amp; SkillUp Tech</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="sidebar-cta" id="sidebarQuickAddBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New Skill Playlist</span>
+        </button>
+        <div class="offline-badge" id="networkStatus">
+          <span class="status-dot"></span>
+          <span class="status-text">Online · Offline-Ready</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-back-btn hidden" id="headerBackBtn" type="button" aria-label="Back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+          </button>
+          <div class="topbar-title-wrap">
+            <h1 class="view-title" id="viewTitle">Home / Study</h1>
+            <span class="view-subtitle hidden" id="viewSubtitle"></span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="stat-pill streak-pill" id="streakPill" title="Daily Study Streak">
+            <span class="pill-emoji" aria-hidden="true">🔥</span>
+            <span id="streakVal">0d</span>
+          </div>
+          <div class="stat-pill xp-pill" id="xpPill" title="Total XP">
+            <span class="pill-emoji" aria-hidden="true">⚡</span>
+            <span id="xpVal">0 XP</span>
+          </div>
+          <button class="stat-pill goal-pill" id="goalPill" type="button" title="Daily XP Goal — Click to customize">
+            <span class="goal-ring-mini" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="ring-bg" cx="12" cy="12" r="9"/><circle class="ring-fg" id="goalRingFg" cx="12" cy="12" r="9"/></svg></span>
+            <span id="goalVal">0/200</span>
+          </button>
+          <button class="icon-btn" id="themeToggleBtn" type="button" aria-label="Toggle Light/Dark Theme" title="Toggle Theme">
+            <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </button>
+          <button class="icon-btn desktop-only-btn" id="headerSettingsBtn" type="button" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="icon-btn desktop-only-btn" id="headerHelpBtn" type="button" aria-label="Help" title="Help & SkillUp Tech">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="content-area" id="mainContent" tabindex="-1"></main>
+
+      <div class="resume-banner hidden" id="resumeBanner" role="region" aria-label="Resume Last Video">
+        <div class="resume-pulse" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </div>
+        <div class="resume-info">
+          <span class="resume-tag">RESUME LAST LESSON</span>
+          <strong id="resumeTitle">Lesson Title</strong>
+          <small id="resumeMeta">Skill Name</small>
+        </div>
+        <div class="resume-actions">
+          <button class="btn btn-amber btn-sm" id="resumeBtn" type="button">Resume</button>
+          <button class="icon-btn btn-sm" id="dismissResumeBtn" type="button" aria-label="Dismiss">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <footer class="app-footer">
+        <span><strong>SkillEarn</strong> · Offline-first playlist tracker &amp; study OS</span>
+        <button class="footer-link-btn" id="openFooterDialogBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          CSV / getplaylistlinks Info
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" aria-label="Mobile Navigation">
+    <button class="bottom-nav-item active" data-view="home" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5"/></svg>
+      <small>Home</small>
+    </button>
+    <button class="bottom-nav-item" data-view="skills" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+      <small>Skills</small>
+    </button>
+    <button class="bottom-nav-item" data-view="mistakes" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <small>Mistakes</small>
+    </button>
+    <button class="bottom-nav-item" data-view="timer" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/></svg>
+      <small>Timer</small>
+    </button>
+    <button class="bottom-nav-item" data-view="portfolio" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      <small>Portfolio</small>
+    </button>
+    <button class="bottom-nav-item" data-view="settings" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <small>Settings</small>
+    </button>
+    <button class="bottom-nav-item" data-view="help" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <small>Help</small>
+    </button>
+  </nav>
+
+  <!-- Footer CSV / getplaylistlinks Dialog -->
+  <div class="modal-backdrop hidden" id="footerInfoModal" role="dialog" aria-modal="true"
+    aria-labelledby="footerInfoTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="footerInfoTitle">CSV &amp; Playlist Guide</h2>
+        <button class="icon-btn" id="closeFooterInfoBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="field-hint" style="margin-top:0">
+          Extract any YouTube playlist on
+          <a href="https://getplaylistlinks.com" target="_blank" rel="noopener noreferrer">getplaylistlinks.com</a>,
+          download or copy the CSV (<code>number,title,url,duration,published</code>) or Markdown links, and import it directly into SkillEarn.
+        </p>
+        <label class="dropzone" for="footerCsvDropInput" id="footerCsvDropzone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <strong>Drop a .csv file or click to browse</strong>
+          <small>Auto-fills skill name and lessons</small>
+          <input type="file" id="footerCsvDropInput" accept=".csv,text/csv" class="hidden" />
+        </label>
+        <div class="modal-footer">
+          <a class="btn btn-secondary btn-sm" href="https://getplaylistlinks.com" target="_blank"
+            rel="noopener noreferrer">Open getplaylistlinks.com</a>
+          <button class="btn btn-primary btn-sm" id="footerAddSkillBtn" type="button">Add Skill / Paste</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Skill Modal -->
+  <div class="modal-backdrop hidden" id="addSkillModal" role="dialog" aria-modal="true" aria-labelledby="addSkillTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="addSkillTitle">Add Skill to SkillEarn</h2>
+        <button class="icon-btn" id="closeAddSkillBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="addSkillForm" class="modal-body">
+        <label class="field-label" for="skillNameInput">Skill Name</label>
+        <input class="input" id="skillNameInput" type="text" placeholder="e.g., Python Programming" required />
+
+        <label class="field-label" for="playlistUrlInput">YouTube Playlist URL (Optional)</label>
+        <input class="input" id="playlistUrlInput" type="url" placeholder="https://www.youtube.com/playlist?list=..." />
+
+        <label class="field-label">Upload CSV from getplaylistlinks.com (Optional)</label>
+        <label class="dropzone dropzone-compact" for="csvFileInput" id="modalCsvDropzone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          <span>Drop <strong>.csv</strong> file here or <u>browse</u></span>
+          <input class="hidden" id="csvFileInput" type="file" accept=".csv,text/csv" />
+        </label>
+
+        <div class="label-row">
+          <label class="field-label" for="videoUrlsInput" style="margin:0">Paste CSV, Markdown Links, or Video URLs</label>
+          <span class="parse-preview-pill hidden" id="addSkillParsePreview">0 lessons detected</span>
+        </div>
+        <textarea class="textarea mono-area" id="videoUrlsInput" rows="5"
+          placeholder="1,Python Tutorial 1,https://www.youtube.com/watch?v=YYXdXT2l-Gg,00:15:29,2017-05-17&#10;[Python Tutorial 2](https://www.youtube.com/watch?v=k9TUPpGqYTo)&#10;https://youtu.be/khKv-8q7YmY"></textarea>
+        <p class="field-hint">Zero YouTube API key required. Supports CSV (<code>number,title,url,duration,published</code>), Markdown <code>[Title](URL)</code>, plain URLs, or playlist-only embeds.</p>
+
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelAddSkillBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Skill</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rename Skill Modal -->
+  <div class="modal-backdrop hidden" id="renameSkillModal" role="dialog" aria-modal="true"
+    aria-labelledby="renameSkillTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="renameSkillTitle">Rename Skill</h2>
+        <button class="icon-btn" id="closeRenameSkillBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="renameSkillForm" class="modal-body">
+        <input type="hidden" id="renameSkillId" />
+        <label class="field-label" for="renameSkillInput">New Skill Title</label>
+        <input class="input" id="renameSkillInput" type="text" required />
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelRenameSkillBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Update Name</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="confirmModalTitle">Confirm Action</h2>
+        <button class="icon-btn" id="closeConfirmBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" style="margin:0;color:var(--muted);line-height:1.6"></p>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelConfirmBtn">Cancel</button>
+          <button class="btn btn-danger-solid" type="button" id="okConfirmBtn">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini Key Prompt Modal -->
+  <div class="modal-backdrop hidden" id="geminiKeyModal" role="dialog" aria-modal="true"
+    aria-labelledby="geminiKeyTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="geminiKeyTitle">Gemini API Key Required</h2>
+        <button class="icon-btn" id="closeGeminiKeyBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="geminiKeyForm" class="modal-body">
+        <p class="field-hint" style="margin-top:0">AI features (Copy Notes, AI DPP Quizzes, Video Tutor &amp; SkillUp Tech) use your BYOK Google AI Studio key stored locally in
+          <code>localStorage</code>. Get a free key at <a href="https://aistudio.google.com/" target="_blank"
+            rel="noopener noreferrer">aistudio.google.com</a>.
+        </p>
+        <label class="field-label" for="modalGeminiKeyInput">Gemini API Key</label>
+        <input class="input mono-area" id="modalGeminiKeyInput" type="password" placeholder="AIza..." required autocomplete="off" />
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cancelGeminiKeyBtn">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save &amp; Continue</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Portfolio Export Modal -->
+  <div class="modal-backdrop hidden" id="portfolioModal" role="dialog" aria-modal="true"
+    aria-labelledby="portfolioModalTitle">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h2 id="portfolioModalTitle">Proof-of-Work Portfolio Report</h2>
+        <button class="icon-btn" id="closePortfolioBtn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="row-gap" style="margin-bottom:12px">
+          <button class="btn btn-primary btn-sm" id="copyPortfolioMdBtn" type="button">Copy Markdown</button>
+          <button class="btn btn-secondary btn-sm" id="downloadPortfolioMdBtn" type="button">Download .md</button>
+          <button class="btn btn-secondary btn-sm" id="downloadPortfolioHtmlBtn" type="button">Download HTML</button>
+          <button class="btn btn-secondary btn-sm" id="printPortfolioBtn" type="button">Print / Save PDF</button>
+        </div>
+        <textarea class="textarea mono-area" id="portfolioOutput" rows="16" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+  <input type="file" id="backupFileInput" accept="application/json" class="hidden" />
+
+  <script src="./app.js"></script>
+</body>
+
+</html>
