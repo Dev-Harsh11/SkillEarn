@@ -44,34 +44,49 @@
     '50/10': { focus: 50, short: 10, long: 20 }
   };
 
+  const OLD_DEMO_VIDEO_IDS = new Set(['aqz-KE-bpKQ', 'ysz5S6PUM-U', 'jNQXAC9IVRw']);
+
   const STARTER_PRESETS = [
     {
       name: 'Mobile Video Editing',
       playlistUrl: '',
       videos: [
-        '1,Cinematic Cuts & Pacing Basics,https://www.youtube.com/watch?v=aqz-KE-bpKQ,09:56,',
-        '2,Color Grading & Audio Sync,https://www.youtube.com/watch?v=ysz5S6PUM-U,06:15,'
+        '1,VN Video Editor Tutorial 1 (Shadab Alam),https://www.youtube.com/watch?v=vBhhWMEGy58&pp=ygUcc2hhZGFiIGFsYW0gdm4gdmlkZW8gZWRpdGluZw%3D%3D,,',
+        '2,VN Mobile Editing Tutorial 2,https://www.youtube.com/watch?v=qQdcYdFM17k&pp=ygURdm4gbW9iaWxlIGVkaXRpbmc%3D,,',
+        '3,VN Mobile Editing Tutorial 3,https://www.youtube.com/watch?v=EB7I0ADlBsg&pp=ygURdm4gbW9iaWxlIGVkaXRpbmc%3D,,'
       ]
     },
     {
       name: 'Graphic Design & Thumbnails',
       playlistUrl: '',
-      videos: ['1,Visual Hierarchy & Contrast Fundamentals,https://www.youtube.com/watch?v=jNQXAC9IVRw,05:20,']
-    },
-    {
-      name: 'YouTube Growth Strategy',
-      playlistUrl: '',
-      videos: ['1,CTR, Retention & Hook Architecture,https://www.youtube.com/watch?v=aqz-KE-bpKQ,09:56,']
+      videos: [
+        '1,Canva + Gemini Graphic Design & Thumbnails (Mobile),https://www.youtube.com/watch?v=mD4apr7XPKg&pp=ygU0Q2FudmEgKyBnZW1pbmkgR3JhcGhpYyBEZXNpZ24gJiBUaHVtYm5haWxzIGluIG1vYmlsZQ%3D%3D,,',
+        '2,Canva + Gemini Graphic Design & Thumbnails (Overview),https://www.youtube.com/watch?v=QUAA0JD-upg&pp=ygUqQ2FudmEgKyBnZW1pbmkgR3JhcGhpYyBEZXNpZ24gJiBUaHVtYm5haWxz,,'
+      ]
     },
     {
       name: 'AI Workflows & Prompting',
       playlistUrl: '',
-      videos: ['1,Practical Prompting & Automation Loops,https://www.youtube.com/watch?v=ysz5S6PUM-U,06:15,']
+      videos: [
+        '1,AI Workflows & Prompting in Mobile (Resource 1),https://www.youtube.com/watch?v=YhRfgYH_AoU&pp=ygUiQUkgV29ya2Zsb3dzICYgUHJvbXB0aW5nIGluIG1vYmlsZQ%3D%3D,,',
+        '2,AI Workflows & Prompting in Mobile (Resource 2),https://www.youtube.com/watch?v=OJUWY9RdzI4&pp=ygUiQUkgV29ya2Zsb3dzICYgUHJvbXB0aW5nIGluIG1vYmlsZQ%3D%3D,,'
+      ]
+    },
+    {
+      name: 'YouTube Growth Strategy',
+      playlistUrl: '',
+      videos: [
+        '1,YouTube Growth Strategy (Resource 1),https://www.youtube.com/watch?v=IrALTVrlTUM&pp=ygUXWW91VHViZSBHcm93dGggU3RyYXRlZ3k%3D,,',
+        '2,YouTube Growth Strategy (Resource 2),https://www.youtube.com/watch?v=K9JkxAohK_c&pp=ygUXWW91VHViZSBHcm93dGggU3RyYXRlZ3k%3D,,'
+      ]
     },
     {
       name: 'Spoken & Technical English',
-      playlistUrl: '',
-      videos: ['1,Clear Technical Explanations & Fluency,https://www.youtube.com/watch?v=jNQXAC9IVRw,05:20,']
+      playlistUrl: 'https://www.youtube.com/playlist?list=PLhrnHPBcOqMlCnD1WcVR94ZF80K23rI8-',
+      videos: [
+        '[Spoken English Playlist](https://www.youtube.com/playlist?list=PLhrnHPBcOqMlCnD1WcVR94ZF80K23rI8-)',
+        '[English Grammar Playlist](https://www.youtube.com/playlist?list=PLXElOPlscbYE)'
+      ]
     }
   ];
 
@@ -524,9 +539,16 @@
 
     const mdMatch = line.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (mdMatch) {
-      const videoId = parseVideoId(mdMatch[2].trim());
-      if (!videoId) return null;
-      return { order: null, videoId, title: mdMatch[1].trim(), duration: '', published: '', completed: false, skipped: false };
+      const targetUrl = mdMatch[2].trim();
+      const videoId = parseVideoId(targetUrl);
+      if (videoId) {
+        return { order: null, videoId, title: mdMatch[1].trim(), duration: '', published: '', completed: false, skipped: false };
+      }
+      const plId = parsePlaylistId(targetUrl);
+      if (plId) {
+        return { order: null, videoId: '', playlistId: plId, title: mdMatch[1].trim(), duration: '', published: '', completed: false, skipped: false };
+      }
+      return null;
     }
 
     const cols = splitCsvRow(line);
@@ -548,11 +570,32 @@
           skipped: false
         };
       }
+      const plCol = cols.find((c) => parsePlaylistId(c));
+      const plId = plCol ? parsePlaylistId(plCol) : null;
+      if (plId) {
+        const orderNum = Number(cols[0]);
+        return {
+          order: Number.isFinite(orderNum) && cols[0] !== '' ? orderNum : null,
+          videoId: '',
+          playlistId: plId,
+          title: cols[1] || `Playlist (${plId})`,
+          duration: '',
+          published: '',
+          completed: false,
+          skipped: false
+        };
+      }
     }
 
     const videoId = parseVideoId(line);
-    if (!videoId) return null;
-    return { order: null, videoId, title: `Lesson (${videoId})`, duration: '', published: '', completed: false, skipped: false };
+    if (videoId) {
+      return { order: null, videoId, title: `Lesson (${videoId})`, duration: '', published: '', completed: false, skipped: false };
+    }
+    const plId = parsePlaylistId(line);
+    if (plId) {
+      return { order: null, videoId: '', playlistId: plId, title: `Playlist (${plId})`, duration: '', published: '', completed: false, skipped: false };
+    }
+    return null;
   }
 
   function parseDurationSeconds(dur = '') {
@@ -577,7 +620,8 @@
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') params.set('origin', window.location.origin);
     if (startSec > 0) params.set('start', String(startSec));
     if (video && !video.isPlaylistPlaceholder && video.videoId) return `https://${host}/embed/${encodeURIComponent(video.videoId)}?${params.toString()}`;
-    if (playlistId) return `https://${host}/embed/videoseries?list=${encodeURIComponent(playlistId)}&${params.toString()}`;
+    const targetList = video?.playlistId || playlistId;
+    if (targetList) return `https://${host}/embed/videoseries?list=${encodeURIComponent(targetList)}&${params.toString()}`;
     return '';
   }
 
@@ -586,8 +630,9 @@
     const videos = [];
     for (const line of lines) {
       const entry = parseVideoEntry(line);
-      if (entry && !seen.has(entry.videoId)) {
-        seen.add(entry.videoId);
+      const key = entry ? (entry.videoId || (entry.playlistId ? `pl:${entry.playlistId}` : '')) : '';
+      if (entry && key && !seen.has(key)) {
+        seen.add(key);
         videos.push(entry);
       }
     }
@@ -607,7 +652,7 @@
   }
 
   function getVideoKey(skill, video, idx) {
-    return `${skill.id}::${video.videoId || skill.playlistId || 'playlist'}::${idx}`;
+    return `${skill.id}::${video.videoId || video.playlistId || skill.playlistId || 'playlist'}::${idx}`;
   }
 
   /* ---------- Gamification & Theme ---------- */
@@ -1076,7 +1121,7 @@
     const embedUrl = buildEmbedUrl(video, skill.playlistId, state.player.useNoCookie);
     const watchUrl = video.videoId
       ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.videoId)}`
-      : `https://www.youtube.com/playlist?list=${encodeURIComponent(skill.playlistId || '')}`;
+      : `https://www.youtube.com/playlist?list=${encodeURIComponent(video.playlistId || skill.playlistId || '')}`;
     const hasPrev = idx > 0;
     const hasNext = idx < skill.videos.length - 1;
 
@@ -1582,8 +1627,8 @@
     document.getElementById('appendVideoBtn')?.addEventListener('click', async () => {
       const entries = parseLinesToUniqueVideos(document.getElementById('appendVideoInput').value.split(/\r?\n/));
       if (!entries.length) return toast('No valid entries detected.', 'error');
-      const existingIds = new Set(skill.videos.map((v) => v.videoId));
-      const fresh = entries.filter((e) => !existingIds.has(e.videoId));
+      const existingIds = new Set(skill.videos.map((v) => v.videoId || (v.playlistId ? `pl:${v.playlistId}` : '')));
+      const fresh = entries.filter((e) => !existingIds.has(e.videoId || (e.playlistId ? `pl:${e.playlistId}` : '')));
       skill.videos = skill.videos.filter((v) => !v.isPlaylistPlaceholder).concat(fresh);
       await idbPut('skills', skill);
       toast(`Appended ${fresh.length} new lesson(s).`, 'success');
@@ -1960,7 +2005,9 @@
       lines.push('');
       s.videos.forEach((v, i) => {
         const mark = v.completed ? '[x]' : (v.skipped ? '[-]' : '[ ]');
-        const link = v.videoId ? ` (https://youtu.be/${v.videoId})` : '';
+        const link = v.videoId
+          ? ` (https://youtu.be/${v.videoId})`
+          : (v.playlistId ? ` (https://www.youtube.com/playlist?list=${v.playlistId})` : '');
         lines.push(`- ${mark} **${i + 1}. ${v.title}**${v.duration ? ` · \`${v.duration}\`` : ''}${link}`);
         if (includeNotes) {
           const noteText = (notesMap.get(getVideoKey(s, v, i)) || '').trim();
@@ -2574,6 +2621,26 @@
     });
   }
 
+  async function migrateOldDemoPresets() {
+    let updated = 0;
+    const presetMap = new Map(STARTER_PRESETS.map((p) => [p.name.toLowerCase(), p]));
+    for (const skill of state.skills) {
+      const preset = presetMap.get((skill.name || '').trim().toLowerCase());
+      if (!preset || !Array.isArray(skill.videos) || !skill.videos.length) continue;
+      const allOldDemo = skill.videos.every((v) => OLD_DEMO_VIDEO_IDS.has(v.videoId));
+      if (!allOldDemo) continue;
+      skill.playlistUrl = preset.playlistUrl || '';
+      skill.playlistId = parsePlaylistId(preset.playlistUrl || '');
+      skill.videos = parseLinesToUniqueVideos(preset.videos);
+      await idbPut('skills', skill);
+      updated += 1;
+    }
+    if (updated > 0) {
+      await refreshAllStores();
+      toast(`Updated ${updated} starter skill${updated === 1 ? '' : 's'} with your roadmap links!`, 'success');
+    }
+  }
+
   /* ---------- Init ---------- */
   async function init() {
     applyTheme(localStorage.getItem(LS_KEYS.THEME) || 'light');
@@ -2583,6 +2650,7 @@
     bindGlobalEvents();
     state.db = await openDB();
     await refreshAllStores();
+    await migrateOldDemoPresets();
     renderResumeBanner();
     renderMainView(true);
     if ('serviceWorker' in navigator) {
