@@ -1,4 +1,4 @@
-const CACHE_NAME = 'skillearn-pwa-v7';
+const CACHE_NAME = 'skillearn-pwa-v8';
 const STATIC_ASSETS = [
   './',
   './index.html',
