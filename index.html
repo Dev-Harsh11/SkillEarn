@@ -124,6 +124,23 @@
             <span class="goal-ring-mini" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="ring-bg" cx="12" cy="12" r="9"/><circle class="ring-fg" id="goalRingFg" cx="12" cy="12" r="9"/></svg></span>
             <span id="goalVal">0/200</span>
           </button>
+          <div class="todo-dropdown-wrap" id="todoDropdownWrap">
+            <button class="icon-btn todo-toggle-btn" id="todoDropdownBtn" type="button" aria-label="To-Do List" aria-expanded="false" aria-controls="todoDropdownMenu" title="To-Do List">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <span class="icon-count-badge hidden" id="todoTopBadge">0</span>
+            </button>
+            <div class="todo-dropdown hidden" id="todoDropdownMenu" role="region" aria-label="Quick To-Do List">
+              <div class="todo-dropdown-head">
+                <strong>Today's To-Do</strong>
+                <span class="todo-count-label" id="todoDropdownCount">0 left</span>
+              </div>
+              <form class="todo-add-form" id="todoDropdownForm">
+                <input class="input" id="todoDropdownInput" type="text" placeholder="Add a quick task..." maxlength="140" autocomplete="off" />
+                <button class="btn btn-primary btn-sm" type="submit" aria-label="Add task">+</button>
+              </form>
+              <div class="todo-list" id="todoDropdownList"></div>
+            </div>
+          </div>
           <button class="icon-btn" id="themeToggleBtn" type="button" aria-label="Toggle Light/Dark Theme" title="Toggle Theme">
             <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>

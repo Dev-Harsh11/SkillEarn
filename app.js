@@ -11,12 +11,16 @@
     GEMINI_KEY: 'skillearn_gemini_api_key',
     GAMIFICATION: 'skillearn_gamification',
     RESUME: 'skillearn_last_resume',
-    SUPPORT_CHAT: 'skillearn_skillup_tech_chat'
+    SUPPORT_CHAT: 'skillearn_skillup_tech_chat',
+    VIDEO_PROGRESS: 'skillearn_video_progress',
+    TODOS: 'skillearn_todos',
+    NOTIF_LOG: 'skillearn_notif_log'
   };
 
   const DEFAULT_SETTINGS = {
     geminiModel: 'gemini-2.5-flash',
     dailyGoalXp: 200,
+    dailyGoalTime: '18:00',
     timerPreset: '25/5',
     streakFreeze: true,
     lowDataMode: false,
@@ -28,6 +32,7 @@
     xp: 0,
     streak: 0,
     lastStudyDate: null,
+    lastLectureCompleteDate: null,
     dailyXp: 0,
     dailyXpDate: todayKey(),
     freezeUsedWeek: null,
@@ -35,6 +40,13 @@
     completedDpps: 0,
     completedSessions: 0,
     reviewedMistakes: 0
+  };
+
+  const NOTIF_MESSAGES = {
+    dailyGoal: 'aapka lecture dekhne ka time ho gaya hai jaldi se selected daily goal complete karke aaj ka target pura kare.',
+    streakWarning: '⚠️ aapne aaj ka lecture complete nahi kiya hai jaldi se apna target pura karke streak bachaye.',
+    todoAlert: 'aapne ye kaam khatam nahi kiya hai and be disciplined and consistent towards your target.',
+    sundayMistake: 'aapne apne mistake apne mistaken question ko check out karke aur aage na ho isliye revision kar le.'
   };
 
   const TIMER_PRESETS = {
@@ -141,6 +153,14 @@
       }
     })(),
     supportLoading: false,
+    todos: (() => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(LS_KEYS.TODOS) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })(),
     skillsFilter: { query: '', status: 'all', sort: 'newest' },
     mistakeFilter: 'due',
     mistakeRevealed: new Set(),
@@ -166,8 +186,18 @@
       retryWrongOnly: false,
       lessonQuery: '',
       lessonFilter: 'all',
-      showAppendBox: false
+      showAppendBox: false,
+      resumedFromSec: 0
     },
+    playerMountKey: null,
+    lastProgressSaveAt: 0,
+    ytPlayer: null,
+    ytApiPromise: null,
+    ytPollId: null,
+    swReg: null,
+    swUpdateWaiting: null,
+    swRefreshing: false,
+    notifIntervalId: null,
     timer: {
       mode: 'focus',
       totalSec: 25 * 60,
@@ -616,13 +646,212 @@
 
   function buildEmbedUrl(video, playlistId, useNoCookie = false, startSec = 0) {
     const host = useNoCookie ? 'www.youtube-nocookie.com' : 'www.youtube.com';
-    const params = new URLSearchParams({ rel: '0', modestbranding: '1', playsinline: '1' });
+    const params = new URLSearchParams({ rel: '0', modestbranding: '1', playsinline: '1', enablejsapi: '1' });
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') params.set('origin', window.location.origin);
-    if (startSec > 0) params.set('start', String(startSec));
+    if (startSec > 1) params.set('start', String(Math.floor(startSec)));
     if (video && !video.isPlaylistPlaceholder && video.videoId) return `https://${host}/embed/${encodeURIComponent(video.videoId)}?${params.toString()}`;
     const targetList = video?.playlistId || playlistId;
     if (targetList) return `https://${host}/embed/videoseries?list=${encodeURIComponent(targetList)}&${params.toString()}`;
     return '';
+  }
+
+  /* ---------- Video Resume Persistence (localStorage) ---------- */
+  function loadVideoProgressMap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_KEYS.VIDEO_PROGRESS) || '{}');
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function getProgressStorageId(skill, video, idx) {
+    return video?.videoId || getVideoKey(skill, video, idx);
+  }
+
+  function getSavedVideoTime(storageId) {
+    const map = loadVideoProgressMap();
+    const rec = map[storageId];
+    if (!rec) return 0;
+    const t = typeof rec === 'number' ? rec : Number(rec.time || 0);
+    const dur = typeof rec === 'object' ? Number(rec.duration || 0) : 0;
+    if (!Number.isFinite(t) || t <= 1) return 0;
+    if (dur > 0 && t / dur >= 0.97) return 0;
+    return t;
+  }
+
+  function saveVideoTime(storageId, currentTime, duration = 0) {
+    if (!storageId || !Number.isFinite(currentTime)) return;
+    const map = loadVideoProgressMap();
+    if (currentTime <= 1 || (duration > 0 && currentTime / duration >= 0.97)) {
+      delete map[storageId];
+    } else {
+      map[storageId] = { time: Math.floor(currentTime * 10) / 10, duration: Number(duration || 0), updatedAt: Date.now() };
+    }
+    try { localStorage.setItem(LS_KEYS.VIDEO_PROGRESS, JSON.stringify(map)); } catch {}
+  }
+
+  function clearVideoTime(storageId) {
+    if (!storageId) return;
+    const map = loadVideoProgressMap();
+    if (storageId in map) {
+      delete map[storageId];
+      try { localStorage.setItem(LS_KEYS.VIDEO_PROGRESS, JSON.stringify(map)); } catch {}
+    }
+  }
+
+  function formatTimestamp(sec = 0) {
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
+  async function handlePlaybackProgress(skill, video, idx, currentTime, duration, force = false) {
+    const now = Date.now();
+    if (!force && now - state.lastProgressSaveAt < 3800) return;
+    state.lastProgressSaveAt = now;
+    const storageId = getProgressStorageId(skill, video, idx);
+
+    if (duration > 0 && currentTime / duration >= 0.97) {
+      clearVideoTime(storageId);
+      if (!video.completed) {
+        video.completed = true;
+        video.skipped = false;
+        await idbPut('skills', skill);
+        awardXp(50, 'video');
+        spawnConfetti();
+        toast('Lesson finished (97%+)! Marked completed +50 XP.', 'success');
+        syncPlayerHeaderAndMeta(skill, video, idx);
+        checkSmartNotifications();
+      }
+      return;
+    }
+    if (currentTime > 1) saveVideoTime(storageId, currentTime, duration);
+  }
+
+  function flushActiveVideoProgress() {
+    if (state.view !== 'player') return;
+    const skill = state.skills.find((s) => s.id === state.player.skillId);
+    const video = skill?.videos?.[state.player.videoIndex];
+    if (!skill || !video) return;
+
+    const html5Vid = document.querySelector('#playerVideoFrame video');
+    if (html5Vid && !Number.isNaN(html5Vid.currentTime)) {
+      handlePlaybackProgress(skill, video, state.player.videoIndex, html5Vid.currentTime, html5Vid.duration || 0, true);
+      return;
+    }
+    if (state.ytPlayer && typeof state.ytPlayer.getCurrentTime === 'function') {
+      try {
+        const cur = Number(state.ytPlayer.getCurrentTime() || 0);
+        const dur = Number(state.ytPlayer.getDuration?.() || 0);
+        handlePlaybackProgress(skill, video, state.player.videoIndex, cur, dur, true);
+      } catch {}
+    }
+  }
+
+  function teardownYouTubeTracker() {
+    if (state.ytPollId) {
+      clearInterval(state.ytPollId);
+      state.ytPollId = null;
+    }
+    if (state.ytPlayer) {
+      try { state.ytPlayer.destroy?.(); } catch {}
+      state.ytPlayer = null;
+    }
+  }
+
+  function ensureYouTubeIframeApi() {
+    if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+    if (state.ytApiPromise) return state.ytApiPromise;
+    state.ytApiPromise = new Promise((resolve) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prev === 'function') prev();
+        resolve(window.YT || null);
+      };
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      tag.onerror = () => resolve(null);
+      document.head.appendChild(tag);
+      setTimeout(() => resolve(window.YT?.Player ? window.YT : null), 7000);
+    });
+    return state.ytApiPromise;
+  }
+
+  function bindHtml5VideoPersistence(videoEl, skill, video, idx) {
+    if (!videoEl) return;
+    const storageId = getProgressStorageId(skill, video, idx);
+    videoEl.addEventListener('loadedmetadata', () => {
+      const saved = getSavedVideoTime(storageId);
+      const dur = videoEl.duration || 0;
+      if (saved > 1 && (!dur || saved / dur < 0.97)) {
+        try { videoEl.currentTime = saved; } catch {}
+        state.player.resumedFromSec = saved;
+        syncPlayerHeaderAndMeta(skill, video, idx);
+      }
+    });
+    videoEl.addEventListener('timeupdate', () => {
+      handlePlaybackProgress(skill, video, idx, videoEl.currentTime, videoEl.duration || 0, false);
+    });
+    videoEl.addEventListener('pause', () => {
+      handlePlaybackProgress(skill, video, idx, videoEl.currentTime, videoEl.duration || 0, true);
+    });
+    videoEl.addEventListener('ended', () => {
+      handlePlaybackProgress(skill, video, idx, videoEl.duration || 1, videoEl.duration || 1, true);
+    });
+  }
+
+  async function initYouTubeProgressTracker(skill, video, idx) {
+    teardownYouTubeTracker();
+    const iframe = document.getElementById('ytIframe');
+    if (!iframe || !video.videoId) return;
+    const YT = await ensureYouTubeIframeApi();
+    if (!YT || !YT.Player || !document.getElementById('ytIframe')) return;
+    const storageId = getProgressStorageId(skill, video, idx);
+    const saved = getSavedVideoTime(storageId);
+
+    try {
+      state.ytPlayer = new YT.Player('ytIframe', {
+        events: {
+          onReady: (ev) => {
+            const dur = Number(ev.target.getDuration?.() || 0);
+            if (saved > 1 && (!dur || saved / dur < 0.97)) {
+              const cur = Number(ev.target.getCurrentTime?.() || 0);
+              if (Math.abs(cur - saved) > 2) {
+                try { ev.target.seekTo(saved, true); } catch {}
+              }
+            }
+          },
+          onStateChange: (ev) => {
+            if (ev.data === YT.PlayerState.PLAYING) {
+              if (state.ytPollId) clearInterval(state.ytPollId);
+              state.ytPollId = setInterval(() => {
+                try {
+                  const cur = Number(ev.target.getCurrentTime?.() || 0);
+                  const dur = Number(ev.target.getDuration?.() || 0);
+                  handlePlaybackProgress(skill, video, idx, cur, dur, false);
+                } catch {}
+              }, 4000);
+            } else if (ev.data === YT.PlayerState.PAUSED) {
+              if (state.ytPollId) { clearInterval(state.ytPollId); state.ytPollId = null; }
+              try {
+                handlePlaybackProgress(skill, video, idx, Number(ev.target.getCurrentTime?.() || 0), Number(ev.target.getDuration?.() || 0), true);
+              } catch {}
+            } else if (ev.data === YT.PlayerState.ENDED) {
+              if (state.ytPollId) { clearInterval(state.ytPollId); state.ytPollId = null; }
+              const dur = Number(ev.target.getDuration?.() || 1);
+              handlePlaybackProgress(skill, video, idx, dur, dur, true);
+            }
+          }
+        }
+      });
+    } catch {
+      /* Gracefully fall back to URL start= resume if JS API is blocked */
+    }
   }
 
   function parseLinesToUniqueVideos(lines) {
@@ -685,13 +914,222 @@
     }
     g.xp = (g.xp || 0) + amount;
     g.dailyXp = (g.dailyXp || 0) + amount;
-    if (reason === 'video') g.completedVideos = (g.completedVideos || 0) + 1;
+    if (reason === 'video') {
+      g.completedVideos = (g.completedVideos || 0) + 1;
+      g.lastLectureCompleteDate = today;
+    }
     if (reason === 'dpp') g.completedDpps = (g.completedDpps || 0) + 1;
     if (reason === 'session') g.completedSessions = (g.completedSessions || 0) + 1;
     if (reason === 'mistake') g.reviewedMistakes = (g.reviewedMistakes || 0) + 1;
     saveJson(LS_KEYS.GAMIFICATION, g);
     renderTopbarStats(true);
     spawnXpBurst(`+${amount} XP`, anchorEl);
+  }
+
+  /* ---------- To-Do List (Top Dropdown + Home Center Sidebar) ---------- */
+  function saveTodos() {
+    try { localStorage.setItem(LS_KEYS.TODOS, JSON.stringify(state.todos)); } catch {}
+  }
+
+  function addTodo(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) return false;
+    state.todos.unshift({ id: `td_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, createdAt: Date.now() });
+    saveTodos();
+    syncAllTodoUis();
+    toast('Task added to To-Do list.', 'success');
+    return true;
+  }
+
+  function completeAndDeleteTodo(todoId, rowEl = null) {
+    const idx = state.todos.findIndex((t) => t.id === todoId);
+    if (idx === -1) return;
+    const finishDelete = () => {
+      state.todos = state.todos.filter((t) => t.id !== todoId);
+      saveTodos();
+      syncAllTodoUis();
+      toast('Task completed & removed!', 'success');
+    };
+    if (rowEl) {
+      rowEl.classList.add('is-removing');
+      setTimeout(finishDelete, 180);
+    } else {
+      finishDelete();
+    }
+  }
+
+  function renderTodoListInto(listEl) {
+    if (!listEl) return;
+    if (!state.todos.length) {
+      listEl.innerHTML = '<div class="todo-empty">No pending tasks. Checking a box auto-removes it!</div>';
+      return;
+    }
+    listEl.innerHTML = state.todos.map((t) => `
+      <label class="todo-item" data-todo-id="${escapeHtml(t.id)}">
+        <input type="checkbox" aria-label="Complete ${escapeHtml(t.text)}" />
+        <span class="todo-item-text">${escapeHtml(t.text)}</span>
+      </label>
+    `).join('');
+    listEl.querySelectorAll('.todo-item input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        if (!e.target.checked) return;
+        const row = e.target.closest('.todo-item');
+        completeAndDeleteTodo(row?.dataset.todoId, row);
+      });
+    });
+  }
+
+  function syncAllTodoUis() {
+    const count = state.todos.length;
+    const badge = document.getElementById('todoTopBadge');
+    if (badge) {
+      badge.textContent = String(count);
+      badge.classList.toggle('hidden', count === 0);
+    }
+    const ddCount = document.getElementById('todoDropdownCount');
+    if (ddCount) ddCount.textContent = `${count} left`;
+    const homeCount = document.getElementById('homeTodoCount');
+    if (homeCount) homeCount.textContent = `${count} left`;
+    renderTodoListInto(document.getElementById('todoDropdownList'));
+    renderTodoListInto(document.getElementById('homeTodoList'));
+  }
+
+  /* ---------- Smart Notification System ---------- */
+  function loadNotifLog() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_KEYS.NOTIF_LOG) || '{}');
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function wasNotifSentToday(slotKey) {
+    const log = loadNotifLog();
+    return Boolean(log[todayKey()]?.[slotKey]);
+  }
+
+  function markNotifSentToday(slotKey) {
+    const log = loadNotifLog();
+    const today = todayKey();
+    // Prune older days so localStorage stays tiny
+    const pruned = { [today]: { ...(log[today] || {}), [slotKey]: Date.now() } };
+    try { localStorage.setItem(LS_KEYS.NOTIF_LOG, JSON.stringify(pruned)); } catch {}
+  }
+
+  async function showSmartNotification(title, body, tag = 'skillearn') {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    const opts = { body, icon: './assets/logo-192.png', badge: './assets/logo-192.png', tag };
+    try {
+      const reg = state.swReg || (await navigator.serviceWorker?.getRegistration?.());
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, opts);
+        return true;
+      }
+      new Notification(title, opts);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function parseMinutesFromTimeStr(hhmm = '18:00') {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return 18 * 60;
+    return h * 60 + m;
+  }
+
+  function checkSmartNotifications() {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    syncDailyGamification();
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const today = todayKey();
+    const g = state.gamification;
+    const goal = Math.max(50, Number(state.settings.dailyGoalXp) || 200);
+    const goalCompleted = (g.dailyXp || 0) >= goal;
+
+    // 1. User-Selected Daily Goal Time (up to 4x/day, spaced ~2 hours apart)
+    if (!goalCompleted) {
+      const startMin = parseMinutesFromTimeStr(state.settings.dailyGoalTime || '18:00');
+      const slots = [0, 120, 240, 360].map((offset) => startMin + offset).filter((m) => m < 24 * 60);
+      // Pick the latest due slot not yet fired today so we never burst duplicates
+      let latestDueSlot = -1;
+      for (let i = 0; i < slots.length; i++) {
+        if (nowMin >= slots[i]) latestDueSlot = i;
+      }
+      if (latestDueSlot >= 0) {
+        const slotKey = `daily_goal_${latestDueSlot}`;
+        if (!wasNotifSentToday(slotKey)) {
+          markNotifSentToday(slotKey);
+          showSmartNotification('SkillEarn · Daily Goal Reminder', NOTIF_MESSAGES.dailyGoal, slotKey);
+        }
+      }
+    }
+
+    // 2. 7:00 PM Streak Warning
+    if (nowMin >= 19 * 60 && g.lastLectureCompleteDate !== today) {
+      if (!wasNotifSentToday('streak_warning_7pm')) {
+        markNotifSentToday('streak_warning_7pm');
+        showSmartNotification('SkillEarn · Streak Warning', NOTIF_MESSAGES.streakWarning, 'streak_warning_7pm');
+      }
+    }
+
+    // 3. 8:00 PM Unchecked To-Do Alert
+    if (nowMin >= 20 * 60 && state.todos.length > 0) {
+      if (!wasNotifSentToday('todo_alert_8pm')) {
+        markNotifSentToday('todo_alert_8pm');
+        showSmartNotification('SkillEarn · Pending To-Do Reminder', NOTIF_MESSAGES.todoAlert, 'todo_alert_8pm');
+      }
+    }
+
+    // 4. Sunday Mistake Revision Alert
+    if (now.getDay() === 0 && !wasNotifSentToday('sunday_mistake_revision')) {
+      markNotifSentToday('sunday_mistake_revision');
+      showSmartNotification('SkillEarn · Sunday Mistake Revision', NOTIF_MESSAGES.sundayMistake, 'sunday_mistake_revision');
+    }
+  }
+
+  function startNotificationScheduler() {
+    if (state.notifIntervalId) clearInterval(state.notifIntervalId);
+    checkSmartNotifications();
+    state.notifIntervalId = setInterval(checkSmartNotifications, 30000);
+  }
+
+  /* ---------- PWA Update Button Helper ---------- */
+  function syncUpdateButtonUi() {
+    const btn = document.getElementById('updateAppBtn');
+    const row = document.getElementById('updateAppRow');
+    const hasUpdate = Boolean(state.swUpdateWaiting);
+    if (btn) btn.classList.toggle('hidden', !hasUpdate);
+    if (row) row.classList.toggle('hidden', !hasUpdate);
+  }
+
+  function registerServiceWorkerUpdates() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (state.swRefreshing) return;
+      state.swRefreshing = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      state.swReg = reg;
+      if (reg.waiting) {
+        state.swUpdateWaiting = reg.waiting;
+        syncUpdateButtonUi();
+      }
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            state.swUpdateWaiting = newWorker;
+            syncUpdateButtonUi();
+            toast('App update ready! Open Settings → Update App.', 'info');
+          }
+        });
+      });
+    }).catch(() => {});
   }
 
   function renderTopbarStats(animate = false) {
@@ -776,6 +1214,11 @@
 
   /* ---------- Navigation ---------- */
   function setView(viewName, extra = {}) {
+    if (state.view === 'player' && viewName !== 'player') {
+      flushActiveVideoProgress();
+      teardownYouTubeTracker();
+      state.playerMountKey = null;
+    }
     if (state.view !== viewName && viewName !== 'player') {
       state.previousView = state.view;
     }
@@ -909,16 +1352,16 @@
       </section>
     `;
 
-    const bodyHtml = state.skills.length
+    const skillsHtml = state.skills.length
       ? `
-        <div class="section-header">
+        <div class="section-header" style="margin-top:0">
           <h2>My Skills <span class="count-pill">${state.skills.length}</span></h2>
           <button class="btn btn-secondary btn-sm" type="button" id="openAddSkillSectionBtn">${ICONS.plus}<span>Add Skill</span></button>
         </div>
         <div class="grid-cards">${state.skills.map((s, i) => renderSkillCard(s, i)).join('')}</div>
       `
       : `
-        <div class="empty-state">
+        <div class="empty-state" style="margin:0">
           <div class="empty-icon">${ICONS.layers}</div>
           <h3>Start Your First Skill Track</h3>
           <p>Paste a YouTube playlist URL, upload a CSV exported from getplaylistlinks.com, or tap a starter preset below to explore instantly.</p>
@@ -928,7 +1371,27 @@
         </div>
       `;
 
-    container.innerHTML = heroHtml + statsStripHtml + bodyHtml;
+    const homeTodoSidebarHtml = `
+      <aside class="card home-todo-sidebar" aria-label="Today's To-Do Sidebar">
+        <div class="todo-dropdown-head">
+          <strong style="font-size:0.98rem">Today's To-Do</strong>
+          <span class="todo-count-label" id="homeTodoCount">${state.todos.length} left</span>
+        </div>
+        <form class="todo-add-form" id="homeTodoForm">
+          <input class="input" id="homeTodoInput" type="text" placeholder="Add a study task..." maxlength="140" autocomplete="off" />
+          <button class="btn btn-primary btn-sm" type="submit" aria-label="Add task">+</button>
+        </form>
+        <div class="todo-list" id="homeTodoList"></div>
+      </aside>
+    `;
+
+    container.innerHTML = `${heroHtml}${statsStripHtml}<div class="home-workspace-grid"><div class="home-main-col">${skillsHtml}</div>${homeTodoSidebarHtml}</div>`;
+    document.getElementById('homeTodoForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('homeTodoInput');
+      if (addTodo(inp?.value)) inp.value = '';
+    });
+    syncAllTodoUis();
     document.getElementById('kpiMistakesCard')?.addEventListener('click', () => setView('mistakes'));
     document.getElementById('kpiTimerCard')?.addEventListener('click', () => setView('timer'));
     bindSkillCardEvents(container, activeSkill, activeIdx);
@@ -1073,6 +1536,8 @@
 
   /* ---------- Player View ---------- */
   async function openPlayer(skillId, videoIndex = 0) {
+    flushActiveVideoProgress();
+    teardownYouTubeTracker();
     const skill = state.skills.find((s) => s.id === skillId);
     if (!skill) return;
     if (!skill.videos.length) {
@@ -1082,6 +1547,7 @@
     const idx = Math.max(0, Math.min(videoIndex, skill.videos.length - 1));
     const video = skill.videos[idx];
     const videoKey = getVideoKey(skill, video, idx);
+    const savedSec = getSavedVideoTime(getProgressStorageId(skill, video, idx));
     const [noteRec, transRec, chatRec] = await Promise.all([
       idbGet('notes', videoKey),
       idbGet('transcripts', videoKey),
@@ -1106,11 +1572,54 @@
       retryWrongOnly: false,
       lessonQuery: '',
       lessonFilter: 'all',
-      showAppendBox: false
+      showAppendBox: false,
+      resumedFromSec: savedSec
     };
+    state.playerMountKey = null;
     state.resume = { skillId: skill.id, videoIndex: idx };
     saveJson(LS_KEYS.RESUME, state.resume);
     setView('player', { title: video.title, subtitle: `${skill.name} · Lesson ${idx + 1} of ${skill.videos.length}` });
+  }
+
+  function syncPlayerHeaderAndMeta(skill, video, idx) {
+    const pct = computeSkillProgress(skill);
+    const markBtn = document.getElementById('markDoneBtn');
+    if (markBtn) {
+      markBtn.className = `btn ${video.completed ? 'btn-green' : 'btn-primary'} btn-sm`;
+      markBtn.innerHTML = video.completed
+        ? `${ICONS.check}<span>Completed</span>`
+        : `${ICONS.check}<span>Mark Done (+50 XP)</span>`;
+    }
+    const skipBtn = document.getElementById('toggleSkipBtn');
+    if (skipBtn) skipBtn.textContent = video.skipped ? 'Unskip' : 'Skip';
+    const trackEl = document.getElementById('playerTrackPct');
+    if (trackEl) trackEl.textContent = `· Track ${pct}%`;
+    const barEl = document.getElementById('playerTrackFill');
+    if (barEl) barEl.style.width = `${pct}%`;
+    const vidsTab = document.getElementById('playerVideosTabBtn');
+    if (vidsTab) vidsTab.innerHTML = `${ICONS.layers}<span>Videos (${skill.videos.length})</span>`;
+    const resumeBadge = document.getElementById('resumedPosBadge');
+    if (resumeBadge) {
+      if (state.player.resumedFromSec > 1) {
+        resumeBadge.textContent = `Resumed at ${formatTimestamp(state.player.resumedFromSec)}`;
+        resumeBadge.classList.remove('hidden');
+      } else {
+        resumeBadge.classList.add('hidden');
+      }
+    }
+  }
+
+  function switchPlayerTab(tabName) {
+    state.player.tab = tabName;
+    const skill = state.skills.find((s) => s.id === state.player.skillId);
+    if (!skill) return;
+    const idx = state.player.videoIndex;
+    const video = skill.videos[idx] || skill.videos[0];
+    document.querySelectorAll('#playerTabsBar .pill-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+    // Swap ONLY the panel underneath — video iframe / <video> stays mounted & playing!
+    renderPlayerTabPanel(skill, video, idx);
   }
 
   function renderPlayerView(container) {
@@ -1118,7 +1627,20 @@
     if (!skill) return renderHomeView(container);
     const idx = state.player.videoIndex;
     const video = skill.videos[idx] || skill.videos[0];
-    const embedUrl = buildEmbedUrl(video, skill.playlistId, state.player.useNoCookie);
+    const desiredMountKey = `${skill.id}::${idx}::${state.player.useNoCookie ? 'nc' : 'yt'}::${state.player.embedFailed ? 'err' : 'ok'}`;
+
+    // If the video shell for this exact lesson is already mounted, NEVER unmount/reset the player!
+    if (state.playerMountKey === desiredMountKey && document.getElementById('playerVideoCol')) {
+      syncPlayerHeaderAndMeta(skill, video, idx);
+      switchPlayerTab(state.player.tab);
+      return;
+    }
+
+    state.playerMountKey = desiredMountKey;
+    const savedSec = getSavedVideoTime(getProgressStorageId(skill, video, idx));
+    state.player.resumedFromSec = savedSec;
+    const isDirectVideo = Boolean(video.directUrl && /\.(mp4|webm|ogg)(\?|$)/i.test(video.directUrl));
+    const embedUrl = isDirectVideo ? '' : buildEmbedUrl(video, skill.playlistId, state.player.useNoCookie, savedSec);
     const watchUrl = video.videoId
       ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.videoId)}`
       : `https://www.youtube.com/playlist?list=${encodeURIComponent(video.playlistId || skill.playlistId || '')}`;
@@ -1143,11 +1665,13 @@
       </div>
 
       <div class="player-grid">
-        <div class="player-video-col">
-          <div class="video-frame-wrap">
-            ${state.player.embedFailed || !embedUrl
-              ? `<div class="embed-fallback"><strong>Video embed restricted or unavailable</strong><span style="opacity:.8;font-size:.86rem">Try switching to nocookie mode or watch on YouTube while keeping notes here.</span><div class="row-gap"><button class="btn btn-secondary btn-sm" id="fallbackNoCookieBtn" type="button">Try nocookie</button><a class="btn btn-youtube btn-sm" href="${watchUrl}" target="_blank" rel="noopener noreferrer">Open on YouTube</a></div></div>`
-              : `<iframe id="ytIframe" src="${embedUrl}" title="${escapeHtml(video.title)}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>`}
+        <div class="player-video-col" id="playerVideoCol">
+          <div class="video-frame-wrap" id="playerVideoFrame">
+            ${isDirectVideo
+              ? `<video id="directVideoEl" src="${escapeHtml(video.directUrl)}" controls playsinline></video>`
+              : (state.player.embedFailed || !embedUrl
+                ? `<div class="embed-fallback"><strong>Video embed restricted or unavailable</strong><span style="opacity:.8;font-size:.86rem">Try switching to nocookie mode or watch on YouTube while keeping notes here.</span><div class="row-gap"><button class="btn btn-secondary btn-sm" id="fallbackNoCookieBtn" type="button">Try nocookie</button><a class="btn btn-youtube btn-sm" href="${watchUrl}" target="_blank" rel="noopener noreferrer">Open on YouTube</a></div></div>`
+                : `<iframe id="ytIframe" src="${embedUrl}" title="${escapeHtml(video.title)}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>`)}
           </div>
           <div class="video-meta-card">
             <div style="min-width:0;flex:1">
@@ -1156,20 +1680,21 @@
                 <span>${escapeHtml(skill.name)}</span>
                 ${video.duration ? `<span>· ${escapeHtml(video.duration)}</span>` : ''}
                 ${video.published ? `<span>· ${escapeHtml(video.published)}</span>` : ''}
-                <span>· Track ${computeSkillProgress(skill)}%</span>
+                <span id="playerTrackPct">· Track ${computeSkillProgress(skill)}%</span>
+                <span class="resume-pos-badge ${savedSec > 1 ? '' : 'hidden'}" id="resumedPosBadge">${savedSec > 1 ? `Resumed at ${formatTimestamp(savedSec)}` : ''}</span>
               </div>
             </div>
             <div class="progress-track" style="max-width:120px">
-              <div class="progress-fill" style="width:${computeSkillProgress(skill)}%"></div>
+              <div class="progress-fill" id="playerTrackFill" style="width:${computeSkillProgress(skill)}%"></div>
             </div>
           </div>
         </div>
 
         <div class="player-side-col">
-          <div class="pill-tabs" role="tablist">
+          <div class="pill-tabs" id="playerTabsBar" role="tablist">
             <button class="pill-tab ${state.player.tab === 'notes' ? 'active' : ''}" data-tab="notes" type="button">${ICONS.edit}<span>Notes</span></button>
             <button class="pill-tab ${state.player.tab === 'ai' ? 'active' : ''}" data-tab="ai" type="button">${ICONS.sparkles}<span>AI &amp; DPP</span></button>
-            <button class="pill-tab ${state.player.tab === 'videos' ? 'active' : ''}" data-tab="videos" type="button">${ICONS.layers}<span>Videos (${skill.videos.length})</span></button>
+            <button class="pill-tab ${state.player.tab === 'videos' ? 'active' : ''}" id="playerVideosTabBtn" data-tab="videos" type="button">${ICONS.layers}<span>Videos (${skill.videos.length})</span></button>
           </div>
           <div class="card" id="playerTabPanel"></div>
         </div>
@@ -1180,26 +1705,32 @@
     document.getElementById('prevLessonBtn').addEventListener('click', () => hasPrev && openPlayer(skill.id, idx - 1));
     document.getElementById('nextLessonBtn').addEventListener('click', () => hasNext && openPlayer(skill.id, idx + 1));
     document.getElementById('toggleNoCookieBtn').addEventListener('click', () => {
+      flushActiveVideoProgress();
       state.player.useNoCookie = !state.player.useNoCookie;
       state.player.embedFailed = false;
+      state.playerMountKey = null;
       toast(state.player.useNoCookie ? 'Switched to youtube-nocookie.com' : 'Switched to youtube.com', 'info');
       renderPlayerView(container);
     });
     document.getElementById('fallbackNoCookieBtn')?.addEventListener('click', () => {
       state.player.useNoCookie = true;
       state.player.embedFailed = false;
+      state.playerMountKey = null;
       renderPlayerView(container);
     });
     document.getElementById('toggleSkipBtn').addEventListener('click', async () => {
       video.skipped = !video.skipped;
       await idbPut('skills', skill);
       toast(video.skipped ? 'Lesson marked skipped.' : 'Lesson unskipped.', 'info');
-      renderPlayerView(container);
+      syncPlayerHeaderAndMeta(skill, video, idx);
+      if (state.player.tab === 'videos') renderPlayerTabPanel(skill, video, idx);
     });
     document.getElementById('markDoneBtn').addEventListener('click', async (e) => {
       if (!video.completed) {
         video.completed = true;
         video.skipped = false;
+        clearVideoTime(getProgressStorageId(skill, video, idx));
+        state.player.resumedFromSec = 0;
         await idbPut('skills', skill);
         awardXp(50, 'video', e.currentTarget);
         spawnConfetti(e.currentTarget);
@@ -1207,21 +1738,27 @@
         if (state.settings.autoplayNext && hasNext) {
           setTimeout(() => openPlayer(skill.id, idx + 1), 650);
         } else {
-          renderPlayerView(container);
+          syncPlayerHeaderAndMeta(skill, video, idx);
+          if (state.player.tab === 'videos') renderPlayerTabPanel(skill, video, idx);
         }
       } else {
         video.completed = false;
         await idbPut('skills', skill);
         toast('Marked incomplete.', 'info');
-        renderPlayerView(container);
+        syncPlayerHeaderAndMeta(skill, video, idx);
+        if (state.player.tab === 'videos') renderPlayerTabPanel(skill, video, idx);
       }
     });
-    container.querySelectorAll('.pill-tab').forEach((b) => b.addEventListener('click', () => {
-      state.player.tab = b.dataset.tab;
-      renderPlayerView(container);
+    document.querySelectorAll('#playerTabsBar .pill-tab').forEach((b) => b.addEventListener('click', () => {
+      switchPlayerTab(b.dataset.tab);
     }));
 
     renderPlayerTabPanel(skill, video, idx);
+    if (isDirectVideo) {
+      bindHtml5VideoPersistence(document.getElementById('directVideoEl'), skill, video, idx);
+    } else if (!state.player.embedFailed && embedUrl) {
+      initYouTubeProgressTracker(skill, video, idx);
+    }
   }
 
   function renderPlayerTabPanel(skill, video, videoIndex) {
@@ -1427,9 +1964,8 @@
           await idbPut('notes', { videoKey, text: out, previousText: state.player.previousNotes, updatedAt: Date.now() });
           await refreshAllStores();
           state.player.aiLoading = '';
-          state.player.tab = 'notes';
           toast('Lecture-copy notes generated! (Undo available)', 'success');
-          renderPlayerView(document.getElementById('mainContent'));
+          switchPlayerTab('notes');
         } catch (err) {
           state.player.aiLoading = '';
           toast(err.message, 'error');
@@ -1633,7 +2169,8 @@
       await idbPut('skills', skill);
       toast(`Appended ${fresh.length} new lesson(s).`, 'success');
       state.player.showAppendBox = false;
-      renderPlayerView(document.getElementById('mainContent'));
+      syncPlayerHeaderAndMeta(skill, video, videoIndex);
+      renderPlayerTabPanel(skill, video, videoIndex);
     });
     panel.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => openPlayer(skill.id, Number(b.dataset.play))));
     panel.querySelectorAll('[data-toggle-done]').forEach((b) => b.addEventListener('click', async (e) => {
@@ -1641,9 +2178,15 @@
       const tv = skill.videos[ti];
       if (!tv) return;
       tv.completed = !tv.completed;
-      if (tv.completed) { tv.skipped = false; awardXp(50, 'video', e.currentTarget); toast('Lesson complete! +50 XP', 'success'); }
+      if (tv.completed) {
+        tv.skipped = false;
+        clearVideoTime(getProgressStorageId(skill, tv, ti));
+        awardXp(50, 'video', e.currentTarget);
+        toast('Lesson complete! +50 XP', 'success');
+      }
       await idbPut('skills', skill);
-      renderPlayerView(document.getElementById('mainContent'));
+      syncPlayerHeaderAndMeta(skill, video, videoIndex);
+      renderPlayerTabPanel(skill, video, videoIndex);
     }));
     panel.querySelectorAll('[data-remove-vid]').forEach((b) => b.addEventListener('click', async () => {
       const ri = Number(b.dataset.removeVid);
@@ -2179,11 +2722,37 @@
         </section>
 
         <section class="card">
+          <div class="row-gap" style="justify-content:space-between;margin-bottom:4px">
+            <h3 style="margin:0">Smart Notifications</h3>
+            <span class="notif-status-pill ${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'is-granted' : (typeof Notification !== 'undefined' && Notification.permission === 'denied' ? 'is-denied' : '')}" id="notifStatusPill">
+              ${typeof Notification === 'undefined' ? 'Unsupported' : (Notification.permission === 'granted' ? 'Enabled' : (Notification.permission === 'denied' ? 'Blocked' : 'Not enabled'))}
+            </span>
+          </div>
+          <p class="field-hint" style="margin-top:0">Stay consistent with smart reminders (deduplicated per day in <code>localStorage</code>).</p>
+          <label class="field-label" for="dailyGoalTimeInput">Daily Goal Reminder Time (repeats up to 4×/day until done)</label>
+          <input class="input" id="dailyGoalTimeInput" type="time" value="${escapeHtml(s.dailyGoalTime || '18:00')}" />
+          <ul class="notif-schedule-list">
+            <li>🎯 Daily goal reminder: <strong>${escapeHtml(s.dailyGoalTime || '18:00')}</strong> (up to 4×/day, ~2h apart)</li>
+            <li>⚠️ Streak warning: <strong>7:00 PM</strong> if today's lecture isn't completed</li>
+            <li>✅ Pending To-Do alert: <strong>8:00 PM</strong> if any task is still unchecked</li>
+            <li>🔁 Mistake Bank revision: <strong>Every Sunday</strong></li>
+          </ul>
+          <div class="row-gap" style="margin-top:14px">
+            <button class="btn btn-primary btn-sm" id="enableNotifBtn" type="button">Enable Notifications</button>
+            <button class="btn btn-secondary btn-sm" id="testNotifBtn" type="button">Send Test</button>
+          </div>
+        </section>
+
+        <section class="card">
           <h3 style="margin:0 0 6px">Offline Data &amp; Backup</h3>
-          <p class="field-hint" style="margin-top:0">Stored locally: <strong>${state.skills.length}</strong> skills · <strong>${state.notesCount}</strong> notes · <strong>${state.mistakes.length}</strong> mistakes.</p>
+          <p class="field-hint" style="margin-top:0">Stored locally: <strong>${state.skills.length}</strong> skills · <strong>${state.notesCount}</strong> notes · <strong>${state.mistakes.length}</strong> mistakes · <strong>${state.todos.length}</strong> tasks.</p>
           <div class="row-gap" style="margin-top:16px">
             <button class="btn btn-primary btn-sm" id="exportBackupBtn" type="button">${ICONS.download}<span>Export Backup JSON</span></button>
             <button class="btn btn-secondary btn-sm" id="importBackupBtn" type="button">${ICONS.upload}<span>Restore Backup</span></button>
+          </div>
+          <div class="update-btn-row hidden" id="updateAppRow">
+            <span class="field-hint" style="margin:0"><strong>New version ready!</strong> Update to load the latest features &amp; wipe old cache.</span>
+            <button class="btn update-app-btn btn-sm hidden" id="updateAppBtn" type="button">${ICONS.sparkles}<span>Update App</span></button>
           </div>
           <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
             <button class="btn btn-danger btn-sm" id="clearAllDataBtn" type="button">${ICONS.trash}<span>Clear All Local Data</span></button>
@@ -2233,6 +2802,46 @@
     document.getElementById('swLowData')?.addEventListener('change', (e) => { state.settings.lowDataMode = e.target.checked; saveJson(LS_KEYS.SETTINGS, state.settings); });
     document.getElementById('swChime')?.addEventListener('change', (e) => { state.settings.soundChime = e.target.checked; saveJson(LS_KEYS.SETTINGS, state.settings); });
     document.getElementById('goHelpFromSettingsBtn')?.addEventListener('click', () => setView('help'));
+
+    // Smart Notifications
+    document.getElementById('dailyGoalTimeInput')?.addEventListener('change', (e) => {
+      state.settings.dailyGoalTime = e.target.value || '18:00';
+      saveJson(LS_KEYS.SETTINGS, state.settings);
+      toast(`Daily goal reminder set for ${state.settings.dailyGoalTime}.`, 'success');
+      checkSmartNotifications();
+      renderSettingsView(container);
+    });
+    document.getElementById('enableNotifBtn')?.addEventListener('click', async () => {
+      if (typeof Notification === 'undefined') return toast('Notifications are not supported in this browser.', 'error');
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        toast('Notifications enabled!', 'success');
+        startNotificationScheduler();
+      } else if (perm === 'denied') {
+        toast('Notifications blocked in browser settings.', 'warning');
+      }
+      renderSettingsView(container);
+    });
+    document.getElementById('testNotifBtn')?.addEventListener('click', async () => {
+      if (typeof Notification === 'undefined') return toast('Notifications not supported.', 'error');
+      if (Notification.permission !== 'granted') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') return toast('Please allow notifications first.', 'warning');
+      }
+      const ok = await showSmartNotification('SkillEarn Test', NOTIF_MESSAGES.dailyGoal, 'skillearn_test');
+      toast(ok ? 'Test notification sent!' : 'Could not show notification.', ok ? 'success' : 'error');
+      renderSettingsView(container);
+    });
+
+    // PWA Update App button (hidden by default; shown only when a waiting SW exists)
+    syncUpdateButtonUi();
+    document.getElementById('updateAppBtn')?.addEventListener('click', (e) => {
+      if (!state.swUpdateWaiting) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Updating...';
+      state.swUpdateWaiting.postMessage({ type: 'SKIP_WAITING' });
+    });
 
     document.getElementById('exportBackupBtn')?.addEventListener('click', async () => {
       const [skills, notes, transcripts, mistakes, chats] = await Promise.all([
@@ -2480,6 +3089,42 @@
       applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
     });
 
+    // Top-corner To-Do dropdown
+    const todoWrap = document.getElementById('todoDropdownWrap');
+    const todoBtn = document.getElementById('todoDropdownBtn');
+    const todoMenu = document.getElementById('todoDropdownMenu');
+    todoBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = todoMenu?.classList.contains('hidden');
+      todoMenu?.classList.toggle('hidden', !willOpen);
+      todoBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        syncAllTodoUis();
+        setTimeout(() => document.getElementById('todoDropdownInput')?.focus(), 40);
+      }
+    });
+    document.getElementById('todoDropdownForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('todoDropdownInput');
+      if (addTodo(inp?.value)) inp.value = '';
+    });
+    document.addEventListener('click', (e) => {
+      if (todoMenu && !todoMenu.classList.contains('hidden') && todoWrap && !todoWrap.contains(e.target)) {
+        todoMenu.classList.add('hidden');
+        todoBtn?.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    // Persist active video position immediately when tab hides or page unloads
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveVideoProgress();
+      } else {
+        checkSmartNotifications();
+      }
+    });
+    window.addEventListener('pagehide', flushActiveVideoProgress);
+
     // Backdrop click & Escape key close modals
     document.querySelectorAll('.modal-backdrop').forEach((bd) => {
       bd.addEventListener('click', (e) => {
@@ -2492,6 +3137,11 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const todoMenuEl = document.getElementById('todoDropdownMenu');
+        if (todoMenuEl && !todoMenuEl.classList.contains('hidden')) {
+          todoMenuEl.classList.add('hidden');
+          document.getElementById('todoDropdownBtn')?.setAttribute('aria-expanded', 'false');
+        }
         const openModal = document.querySelector('.modal-backdrop:not(.hidden)');
         if (openModal) {
           if (openModal.id === 'confirmModal') resolveConfirm(false);
@@ -2647,15 +3297,15 @@
     setTimerMode('focus', false);
     updateNetworkBadge();
     renderTopbarStats();
+    syncAllTodoUis();
     bindGlobalEvents();
     state.db = await openDB();
     await refreshAllStores();
     await migrateOldDemoPresets();
     renderResumeBanner();
     renderMainView(true);
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
+    registerServiceWorkerUpdates();
+    startNotificationScheduler();
   }
 
   init().catch((err) => toast(`Init error: ${err.message}`, 'error'));
