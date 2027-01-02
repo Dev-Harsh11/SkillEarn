@@ -21,6 +21,7 @@
     geminiModel: 'gemini-2.5-flash',
     dailyGoalXp: 200,
     dailyGoalTime: '18:00',
+    notificationsEnabled: false,
     timerPreset: '25/5',
     streakFreeze: true,
     lowDataMode: false,
@@ -725,7 +726,6 @@
         spawnConfetti();
         toast('Lesson finished (97%+)! Marked completed +50 XP.', 'success');
         syncPlayerHeaderAndMeta(skill, video, idx);
-        checkSmartNotifications();
       }
       return;
     }
@@ -994,7 +994,24 @@
     renderTodoListInto(document.getElementById('homeTodoList'));
   }
 
-  /* ---------- Smart Notification System ---------- */
+  /* ---------- Smart Notification System (YouTube / PW Model) ---------- */
+  const VALID_ROUTE_VIEWS = new Set(['home', 'skills', 'mistakes', 'timer', 'portfolio', 'settings', 'help']);
+
+  function isNotificationsEnabled() {
+    return Boolean(state.settings.notificationsEnabled);
+  }
+
+  function canSendSystemNotifications() {
+    if (typeof Notification === 'undefined') return false;
+    return isNotificationsEnabled() && Notification.permission === 'granted';
+  }
+
+  function isAppInForeground() {
+    const visible = document.visibilityState === 'visible';
+    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+    return visible && focused;
+  }
+
   function loadNotifLog() {
     try {
       const raw = JSON.parse(localStorage.getItem(LS_KEYS.NOTIF_LOG) || '{}');
@@ -1017,16 +1034,31 @@
     try { localStorage.setItem(LS_KEYS.NOTIF_LOG, JSON.stringify(pruned)); } catch {}
   }
 
-  async function showSmartNotification(title, body, tag = 'skillearn') {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const opts = { body, icon: './assets/logo-192.png', badge: './assets/logo-192.png', tag };
+  async function showSmartNotification(title, body, tag = 'skillearn', route = 'home') {
+    // Strict YouTube / PW gate: require BOTH in-app toggle ON and OS permission granted
+    if (!canSendSystemNotifications()) return false;
+    // Never pop OS/system notifications while the user is actively using the app in foreground
+    if (isAppInForeground()) return false;
+
+    const opts = {
+      body,
+      icon: './assets/logo-192.png',
+      badge: './assets/logo-192.png',
+      tag,
+      data: { route: VALID_ROUTE_VIEWS.has(route) ? route : 'home' }
+    };
     try {
       const reg = state.swReg || (await navigator.serviceWorker?.getRegistration?.());
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, opts);
         return true;
       }
-      new Notification(title, opts);
+      const n = new Notification(title, opts);
+      n.onclick = () => {
+        try { window.focus(); } catch {}
+        if (VALID_ROUTE_VIEWS.has(opts.data.route)) setView(opts.data.route);
+        n.close();
+      };
       return true;
     } catch {
       return false;
@@ -1040,7 +1072,10 @@
   }
 
   function checkSmartNotifications() {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    // Strict gate + foreground suppression: never auto-flush or spam while app is open
+    if (!canSendSystemNotifications()) return;
+    if (isAppInForeground()) return;
+
     syncDailyGamification();
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -1049,50 +1084,57 @@
     const goal = Math.max(50, Number(state.settings.dailyGoalXp) || 200);
     const goalCompleted = (g.dailyXp || 0) >= goal;
 
-    // 1. User-Selected Daily Goal Time (up to 4x/day, spaced ~2 hours apart)
+    // 1. User-Selected Daily Goal Time (up to 4x/day, ~2h apart; stops once goal is completed)
+    // Only fire within a 15-minute window of each slot so missed hours never burst on reopen.
     if (!goalCompleted) {
       const startMin = parseMinutesFromTimeStr(state.settings.dailyGoalTime || '18:00');
       const slots = [0, 120, 240, 360].map((offset) => startMin + offset).filter((m) => m < 24 * 60);
-      // Pick the latest due slot not yet fired today so we never burst duplicates
-      let latestDueSlot = -1;
       for (let i = 0; i < slots.length; i++) {
-        if (nowMin >= slots[i]) latestDueSlot = i;
-      }
-      if (latestDueSlot >= 0) {
-        const slotKey = `daily_goal_${latestDueSlot}`;
-        if (!wasNotifSentToday(slotKey)) {
-          markNotifSentToday(slotKey);
-          showSmartNotification('SkillEarn · Daily Goal Reminder', NOTIF_MESSAGES.dailyGoal, slotKey);
+        if (nowMin >= slots[i] && nowMin < slots[i] + 15) {
+          const slotKey = `daily_goal_${i}`;
+          if (!wasNotifSentToday(slotKey)) {
+            markNotifSentToday(slotKey);
+            showSmartNotification('SkillEarn · Daily Goal Reminder', NOTIF_MESSAGES.dailyGoal, slotKey, 'home');
+          }
+          break;
         }
       }
     }
 
-    // 2. 7:00 PM Streak Warning
-    if (nowMin >= 19 * 60 && g.lastLectureCompleteDate !== today) {
+    // 2. 7:00 PM Streak Warning (if today's lecture isn't completed)
+    if (nowMin >= 19 * 60 && nowMin < 23 * 60 + 59 && g.lastLectureCompleteDate !== today) {
       if (!wasNotifSentToday('streak_warning_7pm')) {
         markNotifSentToday('streak_warning_7pm');
-        showSmartNotification('SkillEarn · Streak Warning', NOTIF_MESSAGES.streakWarning, 'streak_warning_7pm');
+        showSmartNotification('SkillEarn · Streak Warning', NOTIF_MESSAGES.streakWarning, 'streak_warning_7pm', 'skills');
       }
     }
 
     // 3. 8:00 PM Unchecked To-Do Alert
-    if (nowMin >= 20 * 60 && state.todos.length > 0) {
+    if (nowMin >= 20 * 60 && nowMin < 23 * 60 + 59 && state.todos.length > 0) {
       if (!wasNotifSentToday('todo_alert_8pm')) {
         markNotifSentToday('todo_alert_8pm');
-        showSmartNotification('SkillEarn · Pending To-Do Reminder', NOTIF_MESSAGES.todoAlert, 'todo_alert_8pm');
+        showSmartNotification('SkillEarn · Pending To-Do Reminder', NOTIF_MESSAGES.todoAlert, 'todo_alert_8pm', 'home');
       }
     }
 
-    // 4. Sunday Mistake Revision Alert
-    if (now.getDay() === 0 && !wasNotifSentToday('sunday_mistake_revision')) {
+    // 4. Sunday Mistake Revision Alert (once every Sunday, starting 10:00 AM)
+    if (now.getDay() === 0 && nowMin >= 10 * 60 && !wasNotifSentToday('sunday_mistake_revision')) {
       markNotifSentToday('sunday_mistake_revision');
-      showSmartNotification('SkillEarn · Sunday Mistake Revision', NOTIF_MESSAGES.sundayMistake, 'sunday_mistake_revision');
+      showSmartNotification('SkillEarn · Sunday Mistake Revision', NOTIF_MESSAGES.sundayMistake, 'sunday_mistake_revision', 'mistakes');
+    }
+  }
+
+  function stopNotificationScheduler() {
+    if (state.notifIntervalId) {
+      clearInterval(state.notifIntervalId);
+      state.notifIntervalId = null;
     }
   }
 
   function startNotificationScheduler() {
-    if (state.notifIntervalId) clearInterval(state.notifIntervalId);
-    checkSmartNotifications();
+    stopNotificationScheduler();
+    // Never run an immediate auto-flush check when opening the app!
+    if (!canSendSystemNotifications()) return;
     state.notifIntervalId = setInterval(checkSmartNotifications, 30000);
   }
 
@@ -1107,6 +1149,11 @@
 
   function registerServiceWorkerUpdates() {
     if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'NOTIFICATION_NAVIGATE' && VALID_ROUTE_VIEWS.has(event.data.route)) {
+        setView(event.data.route);
+      }
+    });
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (state.swRefreshing) return;
       state.swRefreshing = true;
@@ -2724,22 +2771,25 @@
         <section class="card">
           <div class="row-gap" style="justify-content:space-between;margin-bottom:4px">
             <h3 style="margin:0">Smart Notifications</h3>
-            <span class="notif-status-pill ${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'is-granted' : (typeof Notification !== 'undefined' && Notification.permission === 'denied' ? 'is-denied' : '')}" id="notifStatusPill">
-              ${typeof Notification === 'undefined' ? 'Unsupported' : (Notification.permission === 'granted' ? 'Enabled' : (Notification.permission === 'denied' ? 'Blocked' : 'Not enabled'))}
+            <span class="notif-status-pill ${canSendSystemNotifications() ? 'is-granted' : (typeof Notification !== 'undefined' && Notification.permission === 'denied' ? 'is-denied' : '')}" id="notifStatusPill">
+              ${typeof Notification === 'undefined' ? 'Unsupported' : (Notification.permission === 'denied' ? 'OS Blocked' : (canSendSystemNotifications() ? 'Active (Background)' : (isNotificationsEnabled() ? 'Permission Needed' : 'Off')))}
             </span>
           </div>
-          <p class="field-hint" style="margin-top:0">Stay consistent with smart reminders (deduplicated per day in <code>localStorage</code>).</p>
+          <p class="field-hint" style="margin-top:0">Behaves like YouTube &amp; PW — alerts stay <strong>silent while the app is open</strong> and only fire when SkillEarn is in the background.</p>
+          <div class="switch-row" style="margin-top:6px">
+            <div><strong>Enable Smart Notifications</strong><small>Requires both this toggle ON and OS permission granted</small></div>
+            <label class="ios-switch"><input type="checkbox" id="swNotificationsEnabled" ${isNotificationsEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'checked' : ''} /><span class="ios-slider"></span></label>
+          </div>
           <label class="field-label" for="dailyGoalTimeInput">Daily Goal Reminder Time (repeats up to 4×/day until done)</label>
           <input class="input" id="dailyGoalTimeInput" type="time" value="${escapeHtml(s.dailyGoalTime || '18:00')}" />
           <ul class="notif-schedule-list">
             <li>🎯 Daily goal reminder: <strong>${escapeHtml(s.dailyGoalTime || '18:00')}</strong> (up to 4×/day, ~2h apart)</li>
             <li>⚠️ Streak warning: <strong>7:00 PM</strong> if today's lecture isn't completed</li>
             <li>✅ Pending To-Do alert: <strong>8:00 PM</strong> if any task is still unchecked</li>
-            <li>🔁 Mistake Bank revision: <strong>Every Sunday</strong></li>
+            <li>🔁 Mistake Bank revision: <strong>Every Sunday</strong> (10:00 AM+)</li>
           </ul>
           <div class="row-gap" style="margin-top:14px">
-            <button class="btn btn-primary btn-sm" id="enableNotifBtn" type="button">Enable Notifications</button>
-            <button class="btn btn-secondary btn-sm" id="testNotifBtn" type="button">Send Test</button>
+            <button class="btn btn-secondary btn-sm" id="testNotifBtn" type="button">Test Background Notification (5s)</button>
           </div>
         </section>
 
@@ -2803,34 +2853,53 @@
     document.getElementById('swChime')?.addEventListener('change', (e) => { state.settings.soundChime = e.target.checked; saveJson(LS_KEYS.SETTINGS, state.settings); });
     document.getElementById('goHelpFromSettingsBtn')?.addEventListener('click', () => setView('help'));
 
-    // Smart Notifications
+    // Smart Notifications (strictly gated on toggle + OS permission; muted while foreground)
     document.getElementById('dailyGoalTimeInput')?.addEventListener('change', (e) => {
       state.settings.dailyGoalTime = e.target.value || '18:00';
       saveJson(LS_KEYS.SETTINGS, state.settings);
       toast(`Daily goal reminder set for ${state.settings.dailyGoalTime}.`, 'success');
-      checkSmartNotifications();
       renderSettingsView(container);
     });
-    document.getElementById('enableNotifBtn')?.addEventListener('click', async () => {
-      if (typeof Notification === 'undefined') return toast('Notifications are not supported in this browser.', 'error');
-      const perm = await Notification.requestPermission();
+    document.getElementById('swNotificationsEnabled')?.addEventListener('change', async (e) => {
+      const wantOn = e.target.checked;
+      if (!wantOn) {
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        stopNotificationScheduler();
+        toast('Notifications turned off.', 'info');
+        renderSettingsView(container);
+        return;
+      }
+      if (typeof Notification === 'undefined') {
+        toast('Notifications are not supported in this browser.', 'error');
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        renderSettingsView(container);
+        return;
+      }
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       if (perm === 'granted') {
-        toast('Notifications enabled!', 'success');
+        state.settings.notificationsEnabled = true;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
         startNotificationScheduler();
-      } else if (perm === 'denied') {
-        toast('Notifications blocked in browser settings.', 'warning');
+        toast('Notifications enabled (silent while app is open).', 'success');
+      } else {
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        stopNotificationScheduler();
+        toast(perm === 'denied' ? 'Notifications blocked in OS/browser settings.' : 'Permission dismissed.', 'warning');
       }
       renderSettingsView(container);
     });
-    document.getElementById('testNotifBtn')?.addEventListener('click', async () => {
-      if (typeof Notification === 'undefined') return toast('Notifications not supported.', 'error');
-      if (Notification.permission !== 'granted') {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') return toast('Please allow notifications first.', 'warning');
+    document.getElementById('testNotifBtn')?.addEventListener('click', () => {
+      if (!canSendSystemNotifications()) {
+        return toast('Turn ON "Enable Smart Notifications" and allow OS permission first.', 'warning');
       }
-      const ok = await showSmartNotification('SkillEarn Test', NOTIF_MESSAGES.dailyGoal, 'skillearn_test');
-      toast(ok ? 'Test notification sent!' : 'Could not show notification.', ok ? 'success' : 'error');
-      renderSettingsView(container);
+      toast('Switch tabs or minimize SkillEarn within 5 seconds to receive the background test alert.', 'info');
+      setTimeout(() => {
+        // Uses the exact same strict gate + foreground suppression (no bypass!)
+        showSmartNotification('SkillEarn · Background Test', NOTIF_MESSAGES.dailyGoal, 'skillearn_test', 'home');
+      }, 5000);
     });
 
     // PWA Update App button (hidden by default; shown only when a waiting SW exists)
@@ -3115,12 +3184,10 @@
       }
     });
 
-    // Persist active video position immediately when tab hides or page unloads
+    // Persist active video position immediately when tab hides or page unloads (never auto-flush alerts on open)
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         flushActiveVideoProgress();
-      } else {
-        checkSmartNotifications();
       }
     });
     window.addEventListener('pagehide', flushActiveVideoProgress);
@@ -3303,7 +3370,12 @@
     await refreshAllStores();
     await migrateOldDemoPresets();
     renderResumeBanner();
-    renderMainView(true);
+    const initialRoute = (window.location.hash || '').replace(/^#/, '').trim();
+    if (VALID_ROUTE_VIEWS.has(initialRoute)) {
+      setView(initialRoute);
+    } else {
+      renderMainView(true);
+    }
     registerServiceWorkerUpdates();
     startNotificationScheduler();
   }

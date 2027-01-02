@@ -1,4 +1,4 @@
-const CACHE_NAME = 'skillearn-pwa-v9';
+const CACHE_NAME = 'skillearn-pwa-v10';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -35,12 +35,20 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const route = (event.notification && event.notification.data && event.notification.data.route) || 'home';
+  const targetUrl = `./index.html#${encodeURIComponent(route)}`;
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ('focus' in client) return client.focus();
+        if ('focus' in client) {
+          return client.focus().then((focused) => {
+            focused?.postMessage({ type: 'NOTIFICATION_NAVIGATE', route });
+            return focused;
+          });
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./index.html');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
       return undefined;
     })
   );
