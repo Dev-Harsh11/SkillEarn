@@ -1,9 +1,67 @@
-/* SkillEarn PWA — Offline-first IndexedDB + BYOK Gemini Client */
+/* SkillEarn PWA — Offline-first IndexedDB + BYOK Gemini Client (Modular ES Suite) */
+import {
+  safeReadJson,
+  safeWriteJson,
+  safeReadString,
+  safeWriteString,
+  safeRemoveKey,
+  localTodayKey,
+  formatTimestamp
+} from './src/js/storage.js';
+import { notificationMessages } from './src/js/notificationMessages.js';
+import {
+  initTodoStore,
+  getTodos,
+  hasUncheckedTodos,
+  getPendingTodoCount,
+  subscribeTodos,
+  addTodo,
+  replaceTodos,
+  clearTodos,
+  syncTodoUiElements
+} from './src/js/todoStore.js';
+import {
+  loadVideoProgressMap,
+  replaceVideoProgressMap,
+  getSavedVideoTime,
+  clearVideoTime,
+  flushActiveVideoProgress,
+  bindVideoResumeLifecycle,
+  destroyVideoTracker,
+  attachHtml5VideoTracker,
+  attachYouTubeVideoTracker
+} from './src/js/videoResume.js';
+import {
+  canSendSystemNotification,
+  dispatchSystemNotification,
+  initNotificationGate,
+  destroyNotificationGate
+} from './src/js/notificationsGate.js';
+import {
+  MAX_ALARM_SLOTS,
+  getAlarmMasterEnabled,
+  setAlarmMasterEnabled,
+  getAlarmSlots,
+  saveAlarmSlots,
+  addAlarmSlot,
+  updateAlarmSlot,
+  deleteAlarmSlot,
+  triggerTestAlarm,
+  initAlarmCalls
+} from './src/js/alarmCalls.js';
+import {
+  syncUpdateButtonUi,
+  applyWaitingUpdate,
+  initPwaUpdate
+} from './src/js/pwaUpdate.js';
+
 (() => {
   'use strict';
 
   const DB_NAME = 'SkillEarnDB';
   const DB_VERSION = 2;
+
+  const VALID_ROUTE_VIEWS = new Set(['home', 'skills', 'mistakes', 'timer', 'portfolio', 'settings', 'help']);
 
   const LS_KEYS = {
     THEME: 'skillearn_theme',
@@ -11,16 +69,14 @@
     GEMINI_KEY: 'skillearn_gemini_api_key',
     GAMIFICATION: 'skillearn_gamification',
     RESUME: 'skillearn_last_resume',
-    SUPPORT_CHAT: 'skillearn_skillup_tech_chat',
-    VIDEO_PROGRESS: 'skillearn_video_progress',
-    TODOS: 'skillearn_todos',
-    NOTIF_LOG: 'skillearn_notif_log'
+    SUPPORT_CHAT: 'skillearn_skillup_tech_chat'
   };
 
   const DEFAULT_SETTINGS = {
     geminiModel: 'gemini-2.5-flash',
     dailyGoalXp: 200,
     dailyGoalTime: '18:00',
+    notificationsEnabled: false,
     timerPreset: '25/5',
     streakFreeze: true,
     lowDataMode: false,
@@ -34,7 +90,7 @@
     lastStudyDate: null,
     lastLectureCompleteDate: null,
     dailyXp: 0,
-    dailyXpDate: todayKey(),
+    dailyXpDate: localTodayKey(),
     freezeUsedWeek: null,
     completedVideos: 0,
     completedDpps: 0,
@@ -144,23 +200,11 @@
     settings: loadJson(LS_KEYS.SETTINGS, DEFAULT_SETTINGS),
     gamification: loadJson(LS_KEYS.GAMIFICATION, DEFAULT_GAMIFICATION),
     resume: loadJson(LS_KEYS.RESUME, null),
-    supportChat: (() => {
-      try {
-        const parsed = JSON.parse(localStorage.getItem(LS_KEYS.SUPPORT_CHAT) || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-      } catch {
-        return [];
-      }
-    })(),
+    supportChat: safeReadJson(LS_KEYS.SUPPORT_CHAT, [], (v) => Array.isArray(v)),
     supportLoading: false,
-    todos: (() => {
-      try {
-        const parsed = JSON.parse(localStorage.getItem(LS_KEYS.TODOS) || '[]');
-        return Array.isArray(parsed) ? parsed : [];
-      } catch {
-        return [];
-      }
-    })(),
+    showAddAlarmForm: false,
+    editingAlarmId: null,
+    aiMessagesRefreshing: false,
     skillsFilter: { query: '', status: 'all', sort: 'newest' },
     mistakeFilter: 'due',
     mistakeRevealed: new Set(),
@@ -190,14 +234,6 @@
       resumedFromSec: 0
     },
     playerMountKey: null,
-    lastProgressSaveAt: 0,
-    ytPlayer: null,
-    ytApiPromise: null,
-    ytPollId: null,
-    swReg: null,
-    swUpdateWaiting: null,
-    swRefreshing: false,
-    notifIntervalId: null,
     timer: {
       mode: 'focus',
       totalSec: 25 * 60,
@@ -212,14 +248,13 @@
 
   /* ---------- Utilities ---------- */
   function todayKey() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return localTodayKey();
   }
 
   function addDaysKey(days) {
     const d = new Date();
     d.setDate(d.getDate() + days);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return localTodayKey(d);
   }
 
   function weekKey() {
@@ -230,16 +265,52 @@
   }
 
   function loadJson(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? { ...fallback, ...JSON.parse(raw) } : structuredClone(fallback);
-    } catch {
-      return structuredClone(fallback);
-    }
+    const parsed = safeReadJson(key, null, (v) => v && typeof v === 'object' && !Array.isArray(v));
+    return parsed ? { ...fallback, ...parsed } : structuredClone(fallback);
   }
 
   function saveJson(key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
+    return safeWriteJson(key, value);
+  }
+
+  function syncAllTodoUis() {
+    syncTodoUiElements({
+      onCompleted: () => toast('Task completed & removed!', 'success')
+    });
+  }
+
+  function getProgressStorageId(skill, video, idx) {
+    return video?.videoId || getVideoKey(skill, video, idx);
+  }
+
+  function getNotificationContext() {
+    syncDailyGamification();
+    const g = state.gamification;
+    const goal = Math.max(50, Number(state.settings.dailyGoalXp) || 200);
+    const activeSkill = (state.resume && state.skills.find((s) => s.id === state.resume.skillId)) || state.skills[0] || null;
+    return {
+      notificationsEnabled: Boolean(state.settings.notificationsEnabled),
+      todayGoalCompleted: (g.dailyXp || 0) >= goal,
+      dailyGoalTime: state.settings.dailyGoalTime || '18:00',
+      streak: g.streak || 0,
+      pendingTodos: getPendingTodoCount(),
+      hasUncheckedTodos: hasUncheckedTodos(),
+      activeSkillName: activeSkill?.name || 'Lecture',
+      onNavigate: (route) => {
+        if (VALID_ROUTE_VIEWS.has(route)) setView(route);
+      }
+    };
+  }
+
+  async function markLessonCompletedByTracker(skill, video, idx) {
+    if (!skill || !video || video.completed) return;
+    video.completed = true;
+    video.skipped = false;
+    await idbPut('skills', skill);
+    awardXp(50, 'video');
+    spawnConfetti();
+    toast('Lesson finished (97%+)! Marked completed +50 XP.', 'success');
+    syncPlayerHeaderAndMeta(skill, video, idx);
   }
 
   function toast(message, type = 'info') {
@@ -655,205 +726,6 @@
     return '';
   }
 
-  /* ---------- Video Resume Persistence (localStorage) ---------- */
-  function loadVideoProgressMap() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(LS_KEYS.VIDEO_PROGRESS) || '{}');
-      return raw && typeof raw === 'object' ? raw : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function getProgressStorageId(skill, video, idx) {
-    return video?.videoId || getVideoKey(skill, video, idx);
-  }
-
-  function getSavedVideoTime(storageId) {
-    const map = loadVideoProgressMap();
-    const rec = map[storageId];
-    if (!rec) return 0;
-    const t = typeof rec === 'number' ? rec : Number(rec.time || 0);
-    const dur = typeof rec === 'object' ? Number(rec.duration || 0) : 0;
-    if (!Number.isFinite(t) || t <= 1) return 0;
-    if (dur > 0 && t / dur >= 0.97) return 0;
-    return t;
-  }
-
-  function saveVideoTime(storageId, currentTime, duration = 0) {
-    if (!storageId || !Number.isFinite(currentTime)) return;
-    const map = loadVideoProgressMap();
-    if (currentTime <= 1 || (duration > 0 && currentTime / duration >= 0.97)) {
-      delete map[storageId];
-    } else {
-      map[storageId] = { time: Math.floor(currentTime * 10) / 10, duration: Number(duration || 0), updatedAt: Date.now() };
-    }
-    try { localStorage.setItem(LS_KEYS.VIDEO_PROGRESS, JSON.stringify(map)); } catch {}
-  }
-
-  function clearVideoTime(storageId) {
-    if (!storageId) return;
-    const map = loadVideoProgressMap();
-    if (storageId in map) {
-      delete map[storageId];
-      try { localStorage.setItem(LS_KEYS.VIDEO_PROGRESS, JSON.stringify(map)); } catch {}
-    }
-  }
-
-  function formatTimestamp(sec = 0) {
-    const s = Math.max(0, Math.floor(sec));
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const rem = s % 60;
-    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  }
-
-  async function handlePlaybackProgress(skill, video, idx, currentTime, duration, force = false) {
-    const now = Date.now();
-    if (!force && now - state.lastProgressSaveAt < 3800) return;
-    state.lastProgressSaveAt = now;
-    const storageId = getProgressStorageId(skill, video, idx);
-
-    if (duration > 0 && currentTime / duration >= 0.97) {
-      clearVideoTime(storageId);
-      if (!video.completed) {
-        video.completed = true;
-        video.skipped = false;
-        await idbPut('skills', skill);
-        awardXp(50, 'video');
-        spawnConfetti();
-        toast('Lesson finished (97%+)! Marked completed +50 XP.', 'success');
-        syncPlayerHeaderAndMeta(skill, video, idx);
-        checkSmartNotifications();
-      }
-      return;
-    }
-    if (currentTime > 1) saveVideoTime(storageId, currentTime, duration);
-  }
-
-  function flushActiveVideoProgress() {
-    if (state.view !== 'player') return;
-    const skill = state.skills.find((s) => s.id === state.player.skillId);
-    const video = skill?.videos?.[state.player.videoIndex];
-    if (!skill || !video) return;
-
-    const html5Vid = document.querySelector('#playerVideoFrame video');
-    if (html5Vid && !Number.isNaN(html5Vid.currentTime)) {
-      handlePlaybackProgress(skill, video, state.player.videoIndex, html5Vid.currentTime, html5Vid.duration || 0, true);
-      return;
-    }
-    if (state.ytPlayer && typeof state.ytPlayer.getCurrentTime === 'function') {
-      try {
-        const cur = Number(state.ytPlayer.getCurrentTime() || 0);
-        const dur = Number(state.ytPlayer.getDuration?.() || 0);
-        handlePlaybackProgress(skill, video, state.player.videoIndex, cur, dur, true);
-      } catch {}
-    }
-  }
-
-  function teardownYouTubeTracker() {
-    if (state.ytPollId) {
-      clearInterval(state.ytPollId);
-      state.ytPollId = null;
-    }
-    if (state.ytPlayer) {
-      try { state.ytPlayer.destroy?.(); } catch {}
-      state.ytPlayer = null;
-    }
-  }
-
-  function ensureYouTubeIframeApi() {
-    if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
-    if (state.ytApiPromise) return state.ytApiPromise;
-    state.ytApiPromise = new Promise((resolve) => {
-      const prev = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => {
-        if (typeof prev === 'function') prev();
-        resolve(window.YT || null);
-      };
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      tag.async = true;
-      tag.onerror = () => resolve(null);
-      document.head.appendChild(tag);
-      setTimeout(() => resolve(window.YT?.Player ? window.YT : null), 7000);
-    });
-    return state.ytApiPromise;
-  }
-
-  function bindHtml5VideoPersistence(videoEl, skill, video, idx) {
-    if (!videoEl) return;
-    const storageId = getProgressStorageId(skill, video, idx);
-    videoEl.addEventListener('loadedmetadata', () => {
-      const saved = getSavedVideoTime(storageId);
-      const dur = videoEl.duration || 0;
-      if (saved > 1 && (!dur || saved / dur < 0.97)) {
-        try { videoEl.currentTime = saved; } catch {}
-        state.player.resumedFromSec = saved;
-        syncPlayerHeaderAndMeta(skill, video, idx);
-      }
-    });
-    videoEl.addEventListener('timeupdate', () => {
-      handlePlaybackProgress(skill, video, idx, videoEl.currentTime, videoEl.duration || 0, false);
-    });
-    videoEl.addEventListener('pause', () => {
-      handlePlaybackProgress(skill, video, idx, videoEl.currentTime, videoEl.duration || 0, true);
-    });
-    videoEl.addEventListener('ended', () => {
-      handlePlaybackProgress(skill, video, idx, videoEl.duration || 1, videoEl.duration || 1, true);
-    });
-  }
-
-  async function initYouTubeProgressTracker(skill, video, idx) {
-    teardownYouTubeTracker();
-    const iframe = document.getElementById('ytIframe');
-    if (!iframe || !video.videoId) return;
-    const YT = await ensureYouTubeIframeApi();
-    if (!YT || !YT.Player || !document.getElementById('ytIframe')) return;
-    const storageId = getProgressStorageId(skill, video, idx);
-    const saved = getSavedVideoTime(storageId);
-
-    try {
-      state.ytPlayer = new YT.Player('ytIframe', {
-        events: {
-          onReady: (ev) => {
-            const dur = Number(ev.target.getDuration?.() || 0);
-            if (saved > 1 && (!dur || saved / dur < 0.97)) {
-              const cur = Number(ev.target.getCurrentTime?.() || 0);
-              if (Math.abs(cur - saved) > 2) {
-                try { ev.target.seekTo(saved, true); } catch {}
-              }
-            }
-          },
-          onStateChange: (ev) => {
-            if (ev.data === YT.PlayerState.PLAYING) {
-              if (state.ytPollId) clearInterval(state.ytPollId);
-              state.ytPollId = setInterval(() => {
-                try {
-                  const cur = Number(ev.target.getCurrentTime?.() || 0);
-                  const dur = Number(ev.target.getDuration?.() || 0);
-                  handlePlaybackProgress(skill, video, idx, cur, dur, false);
-                } catch {}
-              }, 4000);
-            } else if (ev.data === YT.PlayerState.PAUSED) {
-              if (state.ytPollId) { clearInterval(state.ytPollId); state.ytPollId = null; }
-              try {
-                handlePlaybackProgress(skill, video, idx, Number(ev.target.getCurrentTime?.() || 0), Number(ev.target.getDuration?.() || 0), true);
-              } catch {}
-            } else if (ev.data === YT.PlayerState.ENDED) {
-              if (state.ytPollId) { clearInterval(state.ytPollId); state.ytPollId = null; }
-              const dur = Number(ev.target.getDuration?.() || 1);
-              handlePlaybackProgress(skill, video, idx, dur, dur, true);
-            }
-          }
-        }
-      });
-    } catch {
-      /* Gracefully fall back to URL start= resume if JS API is blocked */
-    }
-  }
-
   function parseLinesToUniqueVideos(lines) {
     const seen = new Set();
     const videos = [];
@@ -926,212 +798,6 @@
     spawnXpBurst(`+${amount} XP`, anchorEl);
   }
 
-  /* ---------- To-Do List (Top Dropdown + Home Center Sidebar) ---------- */
-  function saveTodos() {
-    try { localStorage.setItem(LS_KEYS.TODOS, JSON.stringify(state.todos)); } catch {}
-  }
-
-  function addTodo(rawText) {
-    const text = String(rawText || '').trim();
-    if (!text) return false;
-    state.todos.unshift({ id: `td_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, createdAt: Date.now() });
-    saveTodos();
-    syncAllTodoUis();
-    toast('Task added to To-Do list.', 'success');
-    return true;
-  }
-
-  function completeAndDeleteTodo(todoId, rowEl = null) {
-    const idx = state.todos.findIndex((t) => t.id === todoId);
-    if (idx === -1) return;
-    const finishDelete = () => {
-      state.todos = state.todos.filter((t) => t.id !== todoId);
-      saveTodos();
-      syncAllTodoUis();
-      toast('Task completed & removed!', 'success');
-    };
-    if (rowEl) {
-      rowEl.classList.add('is-removing');
-      setTimeout(finishDelete, 180);
-    } else {
-      finishDelete();
-    }
-  }
-
-  function renderTodoListInto(listEl) {
-    if (!listEl) return;
-    if (!state.todos.length) {
-      listEl.innerHTML = '<div class="todo-empty">No pending tasks. Checking a box auto-removes it!</div>';
-      return;
-    }
-    listEl.innerHTML = state.todos.map((t) => `
-      <label class="todo-item" data-todo-id="${escapeHtml(t.id)}">
-        <input type="checkbox" aria-label="Complete ${escapeHtml(t.text)}" />
-        <span class="todo-item-text">${escapeHtml(t.text)}</span>
-      </label>
-    `).join('');
-    listEl.querySelectorAll('.todo-item input[type="checkbox"]').forEach((cb) => {
-      cb.addEventListener('change', (e) => {
-        if (!e.target.checked) return;
-        const row = e.target.closest('.todo-item');
-        completeAndDeleteTodo(row?.dataset.todoId, row);
-      });
-    });
-  }
-
-  function syncAllTodoUis() {
-    const count = state.todos.length;
-    const badge = document.getElementById('todoTopBadge');
-    if (badge) {
-      badge.textContent = String(count);
-      badge.classList.toggle('hidden', count === 0);
-    }
-    const ddCount = document.getElementById('todoDropdownCount');
-    if (ddCount) ddCount.textContent = `${count} left`;
-    const homeCount = document.getElementById('homeTodoCount');
-    if (homeCount) homeCount.textContent = `${count} left`;
-    renderTodoListInto(document.getElementById('todoDropdownList'));
-    renderTodoListInto(document.getElementById('homeTodoList'));
-  }
-
-  /* ---------- Smart Notification System ---------- */
-  function loadNotifLog() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(LS_KEYS.NOTIF_LOG) || '{}');
-      return raw && typeof raw === 'object' ? raw : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function wasNotifSentToday(slotKey) {
-    const log = loadNotifLog();
-    return Boolean(log[todayKey()]?.[slotKey]);
-  }
-
-  function markNotifSentToday(slotKey) {
-    const log = loadNotifLog();
-    const today = todayKey();
-    // Prune older days so localStorage stays tiny
-    const pruned = { [today]: { ...(log[today] || {}), [slotKey]: Date.now() } };
-    try { localStorage.setItem(LS_KEYS.NOTIF_LOG, JSON.stringify(pruned)); } catch {}
-  }
-
-  async function showSmartNotification(title, body, tag = 'skillearn') {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const opts = { body, icon: './assets/logo-192.png', badge: './assets/logo-192.png', tag };
-    try {
-      const reg = state.swReg || (await navigator.serviceWorker?.getRegistration?.());
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, opts);
-        return true;
-      }
-      new Notification(title, opts);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function parseMinutesFromTimeStr(hhmm = '18:00') {
-    const [h, m] = String(hhmm).split(':').map(Number);
-    if (!Number.isFinite(h) || !Number.isFinite(m)) return 18 * 60;
-    return h * 60 + m;
-  }
-
-  function checkSmartNotifications() {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    syncDailyGamification();
-    const now = new Date();
-    const nowMin = now.getHours() * 60 + now.getMinutes();
-    const today = todayKey();
-    const g = state.gamification;
-    const goal = Math.max(50, Number(state.settings.dailyGoalXp) || 200);
-    const goalCompleted = (g.dailyXp || 0) >= goal;
-
-    // 1. User-Selected Daily Goal Time (up to 4x/day, spaced ~2 hours apart)
-    if (!goalCompleted) {
-      const startMin = parseMinutesFromTimeStr(state.settings.dailyGoalTime || '18:00');
-      const slots = [0, 120, 240, 360].map((offset) => startMin + offset).filter((m) => m < 24 * 60);
-      // Pick the latest due slot not yet fired today so we never burst duplicates
-      let latestDueSlot = -1;
-      for (let i = 0; i < slots.length; i++) {
-        if (nowMin >= slots[i]) latestDueSlot = i;
-      }
-      if (latestDueSlot >= 0) {
-        const slotKey = `daily_goal_${latestDueSlot}`;
-        if (!wasNotifSentToday(slotKey)) {
-          markNotifSentToday(slotKey);
-          showSmartNotification('SkillEarn · Daily Goal Reminder', NOTIF_MESSAGES.dailyGoal, slotKey);
-        }
-      }
-    }
-
-    // 2. 7:00 PM Streak Warning
-    if (nowMin >= 19 * 60 && g.lastLectureCompleteDate !== today) {
-      if (!wasNotifSentToday('streak_warning_7pm')) {
-        markNotifSentToday('streak_warning_7pm');
-        showSmartNotification('SkillEarn · Streak Warning', NOTIF_MESSAGES.streakWarning, 'streak_warning_7pm');
-      }
-    }
-
-    // 3. 8:00 PM Unchecked To-Do Alert
-    if (nowMin >= 20 * 60 && state.todos.length > 0) {
-      if (!wasNotifSentToday('todo_alert_8pm')) {
-        markNotifSentToday('todo_alert_8pm');
-        showSmartNotification('SkillEarn · Pending To-Do Reminder', NOTIF_MESSAGES.todoAlert, 'todo_alert_8pm');
-      }
-    }
-
-    // 4. Sunday Mistake Revision Alert
-    if (now.getDay() === 0 && !wasNotifSentToday('sunday_mistake_revision')) {
-      markNotifSentToday('sunday_mistake_revision');
-      showSmartNotification('SkillEarn · Sunday Mistake Revision', NOTIF_MESSAGES.sundayMistake, 'sunday_mistake_revision');
-    }
-  }
-
-  function startNotificationScheduler() {
-    if (state.notifIntervalId) clearInterval(state.notifIntervalId);
-    checkSmartNotifications();
-    state.notifIntervalId = setInterval(checkSmartNotifications, 30000);
-  }
-
-  /* ---------- PWA Update Button Helper ---------- */
-  function syncUpdateButtonUi() {
-    const btn = document.getElementById('updateAppBtn');
-    const row = document.getElementById('updateAppRow');
-    const hasUpdate = Boolean(state.swUpdateWaiting);
-    if (btn) btn.classList.toggle('hidden', !hasUpdate);
-    if (row) row.classList.toggle('hidden', !hasUpdate);
-  }
-
-  function registerServiceWorkerUpdates() {
-    if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (state.swRefreshing) return;
-      state.swRefreshing = true;
-      window.location.reload();
-    });
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
-      state.swReg = reg;
-      if (reg.waiting) {
-        state.swUpdateWaiting = reg.waiting;
-        syncUpdateButtonUi();
-      }
-      reg.addEventListener('updatefound', () => {
-        const newWorker = reg.installing;
-        if (!newWorker) return;
-        newWorker.addEventListener('statechange', () => {
-          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            state.swUpdateWaiting = newWorker;
-            syncUpdateButtonUi();
-            toast('App update ready! Open Settings → Update App.', 'info');
-          }
-        });
-      });
-    }).catch(() => {});
-  }
-
   function renderTopbarStats(animate = false) {
     syncDailyGamification();
     const g = state.gamification;
@@ -1156,7 +822,7 @@
   function applyTheme(theme) {
     const valid = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', valid);
-    localStorage.setItem(LS_KEYS.THEME, valid);
+    safeWriteString(LS_KEYS.THEME, valid);
     document.getElementById('themeIconMoon')?.classList.toggle('hidden', valid === 'dark');
     document.getElementById('themeIconSun')?.classList.toggle('hidden', valid !== 'dark');
     const meta = document.getElementById('metaThemeColor');
@@ -1174,7 +840,7 @@
 
   /* ---------- Gemini BYOK ---------- */
   function getGeminiKey() {
-    return (localStorage.getItem(LS_KEYS.GEMINI_KEY) || '').trim();
+    return safeReadString(LS_KEYS.GEMINI_KEY, '').trim();
   }
 
   function requireGeminiKey(actionFn) {
@@ -1216,7 +882,7 @@
   function setView(viewName, extra = {}) {
     if (state.view === 'player' && viewName !== 'player') {
       flushActiveVideoProgress();
-      teardownYouTubeTracker();
+      destroyVideoTracker();
       state.playerMountKey = null;
     }
     if (state.view !== viewName && viewName !== 'player') {
@@ -1375,7 +1041,7 @@
       <aside class="card home-todo-sidebar" aria-label="Today's To-Do Sidebar">
         <div class="todo-dropdown-head">
           <strong style="font-size:0.98rem">Today's To-Do</strong>
-          <span class="todo-count-label" id="homeTodoCount">${state.todos.length} left</span>
+          <span class="todo-count-label" id="homeTodoCount">${getPendingTodoCount()} left</span>
         </div>
         <form class="todo-add-form" id="homeTodoForm">
           <input class="input" id="homeTodoInput" type="text" placeholder="Add a study task..." maxlength="140" autocomplete="off" />
@@ -1389,7 +1055,10 @@
     document.getElementById('homeTodoForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const inp = document.getElementById('homeTodoInput');
-      if (addTodo(inp?.value)) inp.value = '';
+      if (addTodo(inp?.value)) {
+        inp.value = '';
+        toast('Task added to To-Do list.', 'success');
+      }
     });
     syncAllTodoUis();
     document.getElementById('kpiMistakesCard')?.addEventListener('click', () => setView('mistakes'));
@@ -1524,7 +1193,7 @@
         await idbDelete('skills', id);
         if (state.resume?.skillId === id) {
           state.resume = null;
-          localStorage.removeItem(LS_KEYS.RESUME);
+          safeRemoveKey(LS_KEYS.RESUME);
         }
         await refreshAllStores();
         toast(`Deleted "${skill.name}".`, 'info');
@@ -1537,7 +1206,7 @@
   /* ---------- Player View ---------- */
   async function openPlayer(skillId, videoIndex = 0) {
     flushActiveVideoProgress();
-    teardownYouTubeTracker();
+    destroyVideoTracker();
     const skill = state.skills.find((s) => s.id === skillId);
     if (!skill) return;
     if (!skill.videos.length) {
@@ -1754,10 +1423,17 @@
     }));
 
     renderPlayerTabPanel(skill, video, idx);
+    const lectureId = getProgressStorageId(skill, video, idx);
+    const onResumed = (sec, formatted) => {
+      state.player.resumedFromSec = sec;
+      syncPlayerHeaderAndMeta(skill, video, idx);
+      toast(`Resumed at ${formatted}`, 'info');
+    };
+    const onCompleted = () => markLessonCompletedByTracker(skill, video, idx);
     if (isDirectVideo) {
-      bindHtml5VideoPersistence(document.getElementById('directVideoEl'), skill, video, idx);
+      attachHtml5VideoTracker(document.getElementById('directVideoEl'), lectureId, { onResumed, onCompleted });
     } else if (!state.player.embedFailed && embedUrl) {
-      initYouTubeProgressTracker(skill, video, idx);
+      attachYouTubeVideoTracker('ytIframe', lectureId, { onResumed, onCompleted });
     }
   }
 
@@ -2724,31 +2400,98 @@
         <section class="card">
           <div class="row-gap" style="justify-content:space-between;margin-bottom:4px">
             <h3 style="margin:0">Smart Notifications</h3>
-            <span class="notif-status-pill ${typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'is-granted' : (typeof Notification !== 'undefined' && Notification.permission === 'denied' ? 'is-denied' : '')}" id="notifStatusPill">
-              ${typeof Notification === 'undefined' ? 'Unsupported' : (Notification.permission === 'granted' ? 'Enabled' : (Notification.permission === 'denied' ? 'Blocked' : 'Not enabled'))}
+            <span class="notif-status-pill ${canSendSystemNotification() ? 'is-granted' : (typeof Notification !== 'undefined' && Notification.permission === 'denied' ? 'is-denied' : '')}" id="notifStatusPill">
+              ${typeof Notification === 'undefined' ? 'Unsupported' : (Notification.permission === 'denied' ? 'OS Blocked' : (canSendSystemNotification() ? 'Active (Background)' : (s.notificationsEnabled ? 'Permission Needed' : 'Off')))}
             </span>
           </div>
-          <p class="field-hint" style="margin-top:0">Stay consistent with smart reminders (deduplicated per day in <code>localStorage</code>).</p>
-          <label class="field-label" for="dailyGoalTimeInput">Daily Goal Reminder Time (repeats up to 4×/day until done)</label>
+          <p class="field-hint" style="margin-top:0">Behaves like YouTube &amp; PW — alerts stay <strong>silent while the app is open</strong> and only fire when SkillEarn is in the background.</p>
+          <div class="switch-row" style="margin-top:6px">
+            <div><strong>Enable Smart Notifications</strong><small>Requires both this toggle ON and OS permission granted</small></div>
+            <label class="ios-switch"><input type="checkbox" id="swNotificationsEnabled" ${s.notificationsEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted' ? 'checked' : ''} /><span class="ios-slider"></span></label>
+          </div>
+          <label class="field-label" for="dailyGoalTimeInput">Daily Goal Reminder Time (up to 4×/day before 7 PM)</label>
           <input class="input" id="dailyGoalTimeInput" type="time" value="${escapeHtml(s.dailyGoalTime || '18:00')}" />
           <ul class="notif-schedule-list">
             <li>🎯 Daily goal reminder: <strong>${escapeHtml(s.dailyGoalTime || '18:00')}</strong> (up to 4×/day, ~2h apart)</li>
-            <li>⚠️ Streak warning: <strong>7:00 PM</strong> if today's lecture isn't completed</li>
+            <li>⚠️ Streak warning: <strong>7:00 PM</strong> if today's goal isn't completed</li>
             <li>✅ Pending To-Do alert: <strong>8:00 PM</strong> if any task is still unchecked</li>
-            <li>🔁 Mistake Bank revision: <strong>Every Sunday</strong></li>
+            <li>🔁 Mistake Bank revision: <strong>Every Sunday</strong> (10:00 AM+)</li>
           </ul>
           <div class="row-gap" style="margin-top:14px">
-            <button class="btn btn-primary btn-sm" id="enableNotifBtn" type="button">Enable Notifications</button>
-            <button class="btn btn-secondary btn-sm" id="testNotifBtn" type="button">Send Test</button>
+            <button class="btn btn-secondary btn-sm" id="testNotifBtn" type="button">Test Background Alert (5s)</button>
+            <button class="btn btn-primary btn-sm" id="refreshAiMsgBtn" type="button" ${state.aiMessagesRefreshing ? 'disabled' : ''}>
+              ${state.aiMessagesRefreshing ? '<span class="spinner"></span> Refreshing...' : `${ICONS.sparkles}<span>Refresh AI Messages</span>`}
+            </button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="row-gap" style="justify-content:space-between;margin-bottom:4px">
+            <h3 style="margin:0">Alarm Calling System</h3>
+            <span class="alarm-limit-pill ${getAlarmSlots().length >= MAX_ALARM_SLOTS ? 'is-full' : ''}" id="alarmSlotLimitPill">${getAlarmSlots().length} / ${MAX_ALARM_SLOTS} slots</span>
+          </div>
+          <p class="field-hint" style="margin-top:0">Full-screen Clock-app style study calls with Web Audio dual-tone chime, vibration, 75s battery safeguard, and +5 min Snooze.</p>
+          <div class="switch-row" style="margin-top:6px">
+            <div><strong>Alarm Call Master ON/OFF</strong><small>Turning OFF immediately stops audio/vibration &amp; blocks triggers</small></div>
+            <label class="ios-switch"><input type="checkbox" id="swAlarmMaster" ${getAlarmMasterEnabled() ? 'checked' : ''} /><span class="ios-slider"></span></label>
+          </div>
+
+          <div class="row-gap" style="margin-top:10px;justify-content:space-between">
+            ${getAlarmSlots().length >= MAX_ALARM_SLOTS
+              ? `<span class="alarm-limit-pill is-full">10/10 alarms limit reached</span>`
+              : `<button class="btn btn-primary btn-sm" id="toggleAddAlarmFormBtn" type="button">${ICONS.plus}<span>${state.showAddAlarmForm ? 'Close Form' : 'Add Alarm'}</span></button>`}
+            <button class="btn btn-secondary btn-sm" id="testAlarmCallBtn" type="button">${ICONS.zap}<span>Test Alarm</span></button>
+          </div>
+
+          ${state.showAddAlarmForm && getAlarmSlots().length < MAX_ALARM_SLOTS ? `
+            <form class="alarm-add-form" id="addAlarmSlotForm">
+              <div class="alarm-add-row">
+                <input class="input" id="alarmTimeInput" type="time" value="06:30" required />
+                <input class="input" id="alarmLabelInput" type="text" placeholder="Alarm label (e.g., Morning Lecture Call)" maxlength="60" />
+              </div>
+              <div class="row-gap" style="justify-content:flex-end">
+                <button class="btn btn-secondary btn-sm" id="cancelAddAlarmBtn" type="button">Cancel</button>
+                <button class="btn btn-primary btn-sm" type="submit">Save Alarm</button>
+              </div>
+            </form>
+          ` : ''}
+
+          <div class="alarm-slot-list" id="alarmSlotsContainer">
+            ${getAlarmSlots().length ? getAlarmSlots().map((slot) => `
+              <div class="alarm-slot-row" data-alarm-id="${escapeHtml(slot.id)}">
+                ${state.editingAlarmId === slot.id ? `
+                  <input class="input" data-edit-time="${escapeHtml(slot.id)}" type="time" value="${escapeHtml(slot.time)}" style="width:112px" />
+                  <input class="input" data-edit-label="${escapeHtml(slot.id)}" type="text" value="${escapeHtml(slot.label)}" maxlength="60" style="flex:1;min-width:120px" />
+                  <button class="btn btn-primary btn-sm" data-save-alarm="${escapeHtml(slot.id)}" type="button">Save</button>
+                  <button class="btn btn-secondary btn-sm" data-cancel-edit-alarm type="button">Cancel</button>
+                ` : `
+                  <span class="alarm-slot-time">${escapeHtml(slot.time)}</span>
+                  <div class="alarm-slot-meta">
+                    <strong>${escapeHtml(slot.label)}</strong>
+                    <small>${slot.snoozedUntil && slot.snoozedUntil > Date.now() ? 'Snoozed' : (slot.lastTriggeredDate === todayKey() ? 'Rang today' : 'Scheduled')}</small>
+                  </div>
+                  <label class="ios-switch" title="Toggle alarm">
+                    <input type="checkbox" data-toggle-alarm="${escapeHtml(slot.id)}" ${slot.enabled ? 'checked' : ''} />
+                    <span class="ios-slider"></span>
+                  </label>
+                  <button class="icon-btn btn-sm" data-edit-alarm="${escapeHtml(slot.id)}" type="button" title="Edit alarm">${ICONS.edit}</button>
+                  <button class="icon-btn btn-sm" data-del-alarm="${escapeHtml(slot.id)}" type="button" title="Delete alarm">${ICONS.trash}</button>
+                `}
+              </div>
+            `).join('') : '<div class="todo-empty">No alarms yet. Add up to 10 study call alarms.</div>'}
+          </div>
+
+          <div class="platform-note-box">
+            <strong>Platform note:</strong> Browser PWAs cannot force a full-screen Clock activity over a locked screen when the OS kills the app. True locked-screen ringing requires a native Android wrapper (Capacitor/TWA) or Web Push + native bridge.
           </div>
         </section>
 
         <section class="card">
           <h3 style="margin:0 0 6px">Offline Data &amp; Backup</h3>
-          <p class="field-hint" style="margin-top:0">Stored locally: <strong>${state.skills.length}</strong> skills · <strong>${state.notesCount}</strong> notes · <strong>${state.mistakes.length}</strong> mistakes · <strong>${state.todos.length}</strong> tasks.</p>
+          <p class="field-hint" style="margin-top:0">Stored locally: <strong>${state.skills.length}</strong> skills · <strong>${state.notesCount}</strong> notes · <strong>${state.mistakes.length}</strong> mistakes · <strong>${getPendingTodoCount()}</strong> tasks · <strong>${getAlarmSlots().length}</strong> alarms.</p>
           <div class="row-gap" style="margin-top:16px">
-            <button class="btn btn-primary btn-sm" id="exportBackupBtn" type="button">${ICONS.download}<span>Export Backup JSON</span></button>
-            <button class="btn btn-secondary btn-sm" id="importBackupBtn" type="button">${ICONS.upload}<span>Restore Backup</span></button>
+            <button class="btn btn-primary btn-sm" id="exportBackupBtn" type="button">${ICONS.download}<span>Export Backup (JSON)</span></button>
+            <button class="btn btn-secondary btn-sm" id="importBackupBtn" type="button">${ICONS.upload}<span>Import Backup (JSON)</span></button>
           </div>
           <div class="update-btn-row hidden" id="updateAppRow">
             <span class="field-hint" style="margin:0"><strong>New version ready!</strong> Update to load the latest features &amp; wipe old cache.</span>
@@ -2768,8 +2511,8 @@
 
     document.getElementById('saveSettingsBtn')?.addEventListener('click', () => {
       const k = document.getElementById('settingsGeminiKey').value.trim();
-      if (k) localStorage.setItem(LS_KEYS.GEMINI_KEY, k);
-      else localStorage.removeItem(LS_KEYS.GEMINI_KEY);
+      if (k) safeWriteString(LS_KEYS.GEMINI_KEY, k);
+      else safeRemoveKey(LS_KEYS.GEMINI_KEY);
       state.settings.geminiModel = document.getElementById('settingsModelSelect').value;
       saveJson(LS_KEYS.SETTINGS, state.settings);
       toast('AI settings saved.', 'success');
@@ -2778,7 +2521,7 @@
     document.getElementById('testKeyBtn')?.addEventListener('click', async () => {
       const k = document.getElementById('settingsGeminiKey').value.trim();
       if (!k) return toast('Enter an API key first.', 'warning');
-      localStorage.setItem(LS_KEYS.GEMINI_KEY, k);
+      safeWriteString(LS_KEYS.GEMINI_KEY, k);
       state.settings.geminiModel = document.getElementById('settingsModelSelect').value;
       saveJson(LS_KEYS.SETTINGS, state.settings);
       try {
@@ -2803,44 +2546,138 @@
     document.getElementById('swChime')?.addEventListener('change', (e) => { state.settings.soundChime = e.target.checked; saveJson(LS_KEYS.SETTINGS, state.settings); });
     document.getElementById('goHelpFromSettingsBtn')?.addEventListener('click', () => setView('help'));
 
-    // Smart Notifications
+    // Smart Notifications (strictly gated on toggle + OS permission; muted while foreground)
     document.getElementById('dailyGoalTimeInput')?.addEventListener('change', (e) => {
       state.settings.dailyGoalTime = e.target.value || '18:00';
       saveJson(LS_KEYS.SETTINGS, state.settings);
       toast(`Daily goal reminder set for ${state.settings.dailyGoalTime}.`, 'success');
-      checkSmartNotifications();
       renderSettingsView(container);
     });
-    document.getElementById('enableNotifBtn')?.addEventListener('click', async () => {
-      if (typeof Notification === 'undefined') return toast('Notifications are not supported in this browser.', 'error');
-      const perm = await Notification.requestPermission();
+    document.getElementById('swNotificationsEnabled')?.addEventListener('change', async (e) => {
+      const wantOn = e.target.checked;
+      if (!wantOn) {
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        destroyNotificationGate();
+        toast('Notifications turned off.', 'info');
+        renderSettingsView(container);
+        return;
+      }
+      if (typeof Notification === 'undefined') {
+        toast('Notifications are not supported in this browser.', 'error');
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        renderSettingsView(container);
+        return;
+      }
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       if (perm === 'granted') {
-        toast('Notifications enabled!', 'success');
-        startNotificationScheduler();
-      } else if (perm === 'denied') {
-        toast('Notifications blocked in browser settings.', 'warning');
+        state.settings.notificationsEnabled = true;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        initNotificationGate(getNotificationContext);
+        toast('Notifications enabled (silent while app is open).', 'success');
+      } else {
+        state.settings.notificationsEnabled = false;
+        saveJson(LS_KEYS.SETTINGS, state.settings);
+        destroyNotificationGate();
+        toast(perm === 'denied' ? 'Notifications blocked in OS/browser settings.' : 'Permission dismissed.', 'warning');
       }
       renderSettingsView(container);
     });
-    document.getElementById('testNotifBtn')?.addEventListener('click', async () => {
-      if (typeof Notification === 'undefined') return toast('Notifications not supported.', 'error');
-      if (Notification.permission !== 'granted') {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') return toast('Please allow notifications first.', 'warning');
+    document.getElementById('testNotifBtn')?.addEventListener('click', () => {
+      if (!canSendSystemNotification()) {
+        return toast('Turn ON "Enable Smart Notifications" and allow OS permission first.', 'warning');
       }
-      const ok = await showSmartNotification('SkillEarn Test', NOTIF_MESSAGES.dailyGoal, 'skillearn_test');
-      toast(ok ? 'Test notification sent!' : 'Could not show notification.', ok ? 'success' : 'error');
+      toast('Switch tabs or minimize SkillEarn within 5 seconds to receive the background test alert.', 'info');
+      setTimeout(() => {
+        dispatchSystemNotification({
+          title: 'SkillEarn · Background Test',
+          body: notificationMessages.pick('dailyGoal', getNotificationContext()),
+          tag: 'skillearn_test',
+          route: 'home'
+        });
+      }, 5000);
+    });
+    document.getElementById('refreshAiMsgBtn')?.addEventListener('click', async () => {
+      if (state.aiMessagesRefreshing) return;
+      state.aiMessagesRefreshing = true;
       renderSettingsView(container);
+      const res = await notificationMessages.refreshAiMessages({
+        callGeminiFn: callGemini,
+        hasApiKey: Boolean(getGeminiKey()),
+        context: getNotificationContext()
+      });
+      state.aiMessagesRefreshing = false;
+      toast(res.message, res.ok ? 'success' : 'info');
+      renderSettingsView(container);
+    });
+
+    // Alarm Calling System UI events
+    document.getElementById('swAlarmMaster')?.addEventListener('change', (e) => {
+      const enabled = setAlarmMasterEnabled(e.target.checked);
+      toast(enabled ? 'Alarm Calling System ON.' : 'Alarm Calling System OFF — all ringing stopped.', 'info');
+      renderSettingsView(container);
+    });
+    document.getElementById('testAlarmCallBtn')?.addEventListener('click', () => triggerTestAlarm());
+    document.getElementById('toggleAddAlarmFormBtn')?.addEventListener('click', () => {
+      state.showAddAlarmForm = !state.showAddAlarmForm;
+      renderSettingsView(container);
+    });
+    document.getElementById('cancelAddAlarmBtn')?.addEventListener('click', () => {
+      state.showAddAlarmForm = false;
+      renderSettingsView(container);
+    });
+    document.getElementById('addAlarmSlotForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const time = document.getElementById('alarmTimeInput')?.value;
+      const label = document.getElementById('alarmLabelInput')?.value;
+      const res = addAlarmSlot({ time, label });
+      if (!res.ok) return toast(res.error, 'warning');
+      state.showAddAlarmForm = false;
+      toast(`Alarm set for ${res.slot.time}.`, 'success');
+      renderSettingsView(container);
+    });
+    container.querySelectorAll('[data-toggle-alarm]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        updateAlarmSlot(cb.dataset.toggleAlarm, { enabled: e.target.checked });
+        toast(e.target.checked ? 'Alarm enabled.' : 'Alarm paused.', 'info');
+      });
+    });
+    container.querySelectorAll('[data-edit-alarm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.editingAlarmId = btn.dataset.editAlarm;
+        renderSettingsView(container);
+      });
+    });
+    container.querySelectorAll('[data-cancel-edit-alarm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.editingAlarmId = null;
+        renderSettingsView(container);
+      });
+    });
+    container.querySelectorAll('[data-save-alarm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.saveAlarm;
+        const time = container.querySelector(`[data-edit-time="${id}"]`)?.value;
+        const label = container.querySelector(`[data-edit-label="${id}"]`)?.value;
+        updateAlarmSlot(id, { time, label });
+        state.editingAlarmId = null;
+        toast('Alarm updated.', 'success');
+        renderSettingsView(container);
+      });
+    });
+    container.querySelectorAll('[data-del-alarm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        deleteAlarmSlot(btn.dataset.delAlarm);
+        toast('Alarm deleted.', 'info');
+        renderSettingsView(container);
+      });
     });
 
     // PWA Update App button (hidden by default; shown only when a waiting SW exists)
     syncUpdateButtonUi();
     document.getElementById('updateAppBtn')?.addEventListener('click', (e) => {
-      if (!state.swUpdateWaiting) return;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = 'Updating...';
-      state.swUpdateWaiting.postMessage({ type: 'SKIP_WAITING' });
+      applyWaitingUpdate(e.currentTarget);
     });
 
     document.getElementById('exportBackupBtn')?.addEventListener('click', async () => {
@@ -2849,11 +2686,17 @@
       ]);
       const payload = {
         app: 'SkillEarn',
+        schemaVersion: 2,
         exportedAt: new Date().toISOString(),
         settings: state.settings,
         gamification: state.gamification,
         resume: state.resume,
         supportChat: state.supportChat,
+        todos: getTodos(),
+        videoProgress: loadVideoProgressMap(),
+        alarmCallMasterEnabled: getAlarmMasterEnabled(),
+        alarmCallSlots: getAlarmSlots(),
+        notificationMessageBank: notificationMessages.loadMessageBank(),
         db: { skills, notes, transcripts, mistakes, chats }
       };
       downloadText(`skillearn-backup-${todayKey()}.json`, JSON.stringify(payload, null, 2), 'application/json');
@@ -2863,15 +2706,20 @@
     document.getElementById('importBackupBtn')?.addEventListener('click', () => document.getElementById('backupFileInput').click());
 
     document.getElementById('clearAllDataBtn')?.addEventListener('click', async () => {
-      const ok = await confirmAction('Clear All Local Data?', 'This will erase all skills, notes, transcripts, mistakes, chats, XP, and streaks on this device. Export a backup first if needed.', 'Erase Everything');
+      const ok = await confirmAction('Clear All Local Data?', 'This will erase all skills, notes, transcripts, mistakes, chats, to-dos, alarms, XP, and streaks on this device. Export a backup first if needed.', 'Erase Everything');
       if (!ok) return;
       await Promise.all(['skills', 'notes', 'transcripts', 'mistakes', 'submissions', 'chats'].map(idbClear));
       state.gamification = structuredClone(DEFAULT_GAMIFICATION);
       state.resume = null;
       state.supportChat = [];
+      clearTodos();
+      replaceVideoProgressMap({});
+      saveAlarmSlots([]);
+      setAlarmMasterEnabled(false);
+      notificationMessages.resetMessageBank();
       saveJson(LS_KEYS.GAMIFICATION, state.gamification);
       saveJson(LS_KEYS.SUPPORT_CHAT, []);
-      localStorage.removeItem(LS_KEYS.RESUME);
+      safeRemoveKey(LS_KEYS.RESUME);
       await refreshAllStores();
       renderTopbarStats();
       renderResumeBanner();
@@ -3106,7 +2954,10 @@
     document.getElementById('todoDropdownForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const inp = document.getElementById('todoDropdownInput');
-      if (addTodo(inp?.value)) inp.value = '';
+      if (addTodo(inp?.value)) {
+        inp.value = '';
+        toast('Task added to To-Do list.', 'success');
+      }
     });
     document.addEventListener('click', (e) => {
       if (todoMenu && !todoMenu.classList.contains('hidden') && todoWrap && !todoWrap.contains(e.target)) {
@@ -3115,15 +2966,7 @@
       }
     });
 
-    // Persist active video position immediately when tab hides or page unloads
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        flushActiveVideoProgress();
-      } else {
-        checkSmartNotifications();
-      }
-    });
-    window.addEventListener('pagehide', flushActiveVideoProgress);
+    bindVideoResumeLifecycle();
 
     // Backdrop click & Escape key close modals
     document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -3216,7 +3059,7 @@
       e.preventDefault();
       const k = document.getElementById('modalGeminiKeyInput').value.trim();
       if (!k) return;
-      localStorage.setItem(LS_KEYS.GEMINI_KEY, k);
+      safeWriteString(LS_KEYS.GEMINI_KEY, k);
       closeModal('geminiKeyModal');
       const fn = state.pendingGeminiAction;
       state.pendingGeminiAction = null;
@@ -3238,22 +3081,50 @@
     document.getElementById('resumeBtn')?.addEventListener('click', () => state.resume && openPlayer(state.resume.skillId, state.resume.videoIndex));
     document.getElementById('dismissResumeBtn')?.addEventListener('click', () => {
       state.resume = null;
-      localStorage.removeItem(LS_KEYS.RESUME);
+      safeRemoveKey(LS_KEYS.RESUME);
       renderResumeBanner();
     });
 
-    // Backup restore input
+    // Backup restore input (with schema validation across all stores & modules)
     document.getElementById('backupFileInput')?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
       try {
         const data = JSON.parse(await file.text());
-        if (data.settings) { state.settings = { ...DEFAULT_SETTINGS, ...data.settings }; saveJson(LS_KEYS.SETTINGS, state.settings); }
-        if (data.gamification) { state.gamification = { ...DEFAULT_GAMIFICATION, ...data.gamification }; saveJson(LS_KEYS.GAMIFICATION, state.gamification); }
-        if (data.resume) { state.resume = data.resume; saveJson(LS_KEYS.RESUME, state.resume); }
-        if (Array.isArray(data.supportChat)) { state.supportChat = data.supportChat; saveJson(LS_KEYS.SUPPORT_CHAT, state.supportChat); }
-        if (data.db) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('Backup root must be a JSON object.');
+        }
+        if (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) {
+          state.settings = { ...DEFAULT_SETTINGS, ...data.settings };
+          saveJson(LS_KEYS.SETTINGS, state.settings);
+        }
+        if (data.gamification && typeof data.gamification === 'object' && !Array.isArray(data.gamification)) {
+          state.gamification = { ...DEFAULT_GAMIFICATION, ...data.gamification };
+          saveJson(LS_KEYS.GAMIFICATION, state.gamification);
+        }
+        if (data.resume && typeof data.resume === 'object') {
+          state.resume = data.resume;
+          saveJson(LS_KEYS.RESUME, state.resume);
+        }
+        if (Array.isArray(data.supportChat)) {
+          state.supportChat = data.supportChat;
+          saveJson(LS_KEYS.SUPPORT_CHAT, state.supportChat);
+        }
+        if (Array.isArray(data.todos)) replaceTodos(data.todos);
+        if (data.videoProgress && typeof data.videoProgress === 'object' && !Array.isArray(data.videoProgress)) {
+          replaceVideoProgressMap(data.videoProgress);
+        }
+        if (typeof data.alarmCallMasterEnabled === 'boolean') {
+          setAlarmMasterEnabled(data.alarmCallMasterEnabled);
+        }
+        if (Array.isArray(data.alarmCallSlots)) {
+          saveAlarmSlots(data.alarmCallSlots.slice(0, MAX_ALARM_SLOTS));
+        }
+        if (data.notificationMessageBank) {
+          notificationMessages.saveMessageBank(data.notificationMessageBank);
+        }
+        if (data.db && typeof data.db === 'object') {
           for (const store of ['skills', 'notes', 'transcripts', 'mistakes', 'chats']) {
             if (Array.isArray(data.db[store])) {
               for (const item of data.db[store]) await idbPut(store, item);
@@ -3263,6 +3134,7 @@
         await refreshAllStores();
         renderTopbarStats();
         renderResumeBanner();
+        initNotificationGate(getNotificationContext);
         toast('Backup restored successfully!', 'success');
         renderMainView(true);
       } catch (err) {
@@ -3293,19 +3165,36 @@
 
   /* ---------- Init ---------- */
   async function init() {
-    applyTheme(localStorage.getItem(LS_KEYS.THEME) || 'light');
+    applyTheme(safeReadString(LS_KEYS.THEME, 'light'));
     setTimerMode('focus', false);
     updateNetworkBadge();
     renderTopbarStats();
+    initTodoStore();
+    subscribeTodos(() => syncAllTodoUis());
     syncAllTodoUis();
     bindGlobalEvents();
     state.db = await openDB();
     await refreshAllStores();
     await migrateOldDemoPresets();
     renderResumeBanner();
-    renderMainView(true);
-    registerServiceWorkerUpdates();
-    startNotificationScheduler();
+
+    const initialRoute = (window.location.hash || '').replace(/^#/, '').trim();
+    if (VALID_ROUTE_VIEWS.has(initialRoute)) setView(initialRoute);
+    else renderMainView(true);
+
+    initPwaUpdate({
+      onUpdateAvailable: () => toast('App update ready! Open Settings → Update App.', 'info'),
+      onNavigate: (route) => {
+        if (VALID_ROUTE_VIEWS.has(route)) setView(route);
+      }
+    });
+    initNotificationGate(getNotificationContext);
+    initAlarmCalls({
+      getContext: getNotificationContext,
+      onSlotsChanged: () => {
+        if (state.view === 'settings') renderSettingsView(document.getElementById('mainContent'));
+      }
+    });
   }
 
   init().catch((err) => toast(`Init error: ${err.message}`, 'error'));

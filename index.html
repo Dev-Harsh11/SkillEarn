@@ -376,7 +376,45 @@
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
   <input type="file" id="backupFileInput" accept="application/json" class="hidden" />
 
-  <script src="./app.js"></script>
+  <!-- Full-Screen Alarm Calling Overlay (mounted outside route/tab containers) -->
+  <div class="alarm-call-overlay hidden" id="fullScreenAlarmModal" role="alertdialog" aria-modal="true"
+    aria-hidden="true" aria-labelledby="alarmCallLabel">
+    <div class="alarm-call-bg-glow" aria-hidden="true"></div>
+    <div class="alarm-call-inner">
+      <div class="alarm-call-top">
+        <span class="alarm-slot-badge" id="alarmSlotBadge">Alarm 1 / 10</span>
+        <span class="alarm-status-text" id="alarmCallStatus">RINGING...</span>
+      </div>
+
+      <div class="alarm-pulse-stage" aria-hidden="true">
+        <span class="alarm-ring ring-1"></span>
+        <span class="alarm-ring ring-2"></span>
+        <span class="alarm-ring ring-3"></span>
+        <div class="alarm-bell-core">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        </div>
+      </div>
+
+      <div class="alarm-live-clock" id="alarmLiveClock">00:00:00</div>
+      <h2 class="alarm-call-label" id="alarmCallLabel">Morning Lecture Call</h2>
+      <p class="alarm-call-subtitle" id="alarmCallSubtitle">Bas 5 minute lecture khol lo — momentum khud ban jayega.</p>
+
+      <div class="alarm-unmute-hint hidden" id="alarmUnmuteHint">Tap anywhere to unmute alarm</div>
+
+      <div class="alarm-call-actions">
+        <button class="alarm-action-btn is-snooze" id="alarmSnoozeBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+          <span>Snooze (+5 min)</span>
+        </button>
+        <button class="alarm-action-btn is-dismiss" id="alarmDismissBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <span>Dismiss / Turn Off</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
 </body>
 
 </html>
