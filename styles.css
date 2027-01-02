@@ -2100,3 +2100,309 @@ button.stat-pill:hover { transform: translateY(-1px); border-color: var(--accent
   filter: brightness(1.06);
 }
 
+/* ---------- Full-Screen Alarm Calling Overlay ---------- */
+@keyframes alarmRingPulse {
+  0% { transform: scale(0.72); opacity: 0.75; }
+  85% { transform: scale(1.78); opacity: 0; }
+  100% { transform: scale(1.78); opacity: 0; }
+}
+
+@keyframes alarmBellShake {
+  0%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(-16deg); }
+  30% { transform: rotate(15deg); }
+  45% { transform: rotate(-12deg); }
+  60% { transform: rotate(10deg); }
+  75% { transform: rotate(-5deg); }
+}
+
+.alarm-call-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  width: 100vw;
+  height: 100vh;
+  background: radial-gradient(circle at 50% 28%, #312E81 0%, #0F172A 54%, #020617 100%);
+  color: #F8FAFC;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px;
+  overflow: hidden;
+  animation: modalFadeIn 0.22s ease backwards;
+}
+
+.alarm-call-bg-glow {
+  position: absolute;
+  width: min(76vw, 520px);
+  height: min(76vw, 520px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.32) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.alarm-call-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.alarm-call-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.alarm-slot-badge {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(129, 116, 255, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  color: #E0E7FF;
+}
+
+.alarm-status-text {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #34D399;
+}
+
+.alarm-call-overlay.is-silenced .alarm-status-text {
+  color: #FBBF24;
+}
+
+.alarm-pulse-stage {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  margin: 10px 0 4px;
+}
+
+.alarm-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(167, 139, 250, 0.65);
+  animation: alarmRingPulse 2.4s ease-out infinite;
+}
+
+.alarm-ring.ring-2 { animation-delay: 0.8s; }
+.alarm-ring.ring-3 { animation-delay: 1.6s; }
+
+.alarm-call-overlay.is-silenced .alarm-ring {
+  animation: none;
+  opacity: 0.2;
+}
+
+.alarm-bell-core {
+  position: relative;
+  z-index: 2;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #5A4BDA, #7C3AED);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 12px 34px rgba(124, 58, 237, 0.55);
+  animation: alarmBellShake 1.2s ease-in-out infinite;
+}
+
+.alarm-call-overlay.is-silenced .alarm-bell-core {
+  animation: none;
+  background: #334155;
+  box-shadow: none;
+}
+
+.alarm-bell-core svg { width: 34px; height: 34px; }
+
+.alarm-live-clock {
+  font-family: "JetBrains Mono", "Plus Jakarta Sans", monospace;
+  font-size: clamp(2.6rem, 11vw, 4.1rem);
+  font-weight: 800;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  color: #FFFFFF;
+}
+
+.alarm-call-label {
+  margin: 0;
+  font-size: clamp(1.25rem, 4.5vw, 1.65rem);
+  font-weight: 800;
+  color: #F8FAFC;
+}
+
+.alarm-call-subtitle {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.55;
+  color: #CBD5E1;
+  max-width: 390px;
+}
+
+.alarm-unmute-hint {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #FDE68A;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.alarm-call-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.alarm-action-btn {
+  border: 0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  color: #FFFFFF;
+  transition: transform 0.16s var(--ease-out), filter 0.16s ease;
+}
+
+.alarm-action-btn svg { width: 22px; height: 22px; }
+.alarm-action-btn:hover { filter: brightness(1.08); transform: translateY(-2px); }
+.alarm-action-btn:active { transform: scale(0.96); }
+
+.alarm-action-btn.is-snooze {
+  background: linear-gradient(135deg, #F59E0B, #D97706);
+  color: #111827;
+  box-shadow: 0 10px 26px rgba(245, 158, 11, 0.35);
+}
+
+.alarm-action-btn.is-dismiss {
+  background: linear-gradient(135deg, #EF4444, #DC2626);
+  box-shadow: 0 10px 26px rgba(239, 68, 68, 0.4);
+}
+
+@media (max-width: 420px) {
+  .alarm-call-actions { grid-template-columns: 1fr; }
+}
+
+/* ---------- Settings Alarm Call Slots UI ---------- */
+.alarm-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.alarm-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.alarm-slot-time {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.alarm-slot-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.alarm-slot-meta strong {
+  display: block;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alarm-slot-meta small {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.alarm-add-form {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alarm-add-row {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .alarm-add-row { grid-template-columns: 1fr; }
+}
+
+.alarm-limit-pill {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.alarm-limit-pill.is-full {
+  background: var(--accent-gold-soft);
+  color: var(--accent-gold);
+}
+
+.platform-note-box {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-gold);
+  background: var(--bg);
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+

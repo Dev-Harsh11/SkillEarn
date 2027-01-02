@@ -1,10 +1,17 @@
-const CACHE_NAME = 'skillearn-pwa-v9';
+const CACHE_NAME = 'skillearn-pwa-v12';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './manifest.json',
+  './src/js/storage.js',
+  './src/js/notificationMessages.js',
+  './src/js/todoStore.js',
+  './src/js/videoResume.js',
+  './src/js/notificationsGate.js',
+  './src/js/alarmCalls.js',
+  './src/js/pwaUpdate.js',
   './assets/logo-192.png',
   './assets/logo-512.png',
   './assets/logo-512-maskable.png'
@@ -14,7 +21,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
   );
-  // Wait for user confirmation via SKIP_WAITING message so Settings "Update App" controls rollout
+  // Stay in waiting state until user clicks Settings -> Update App
 });
 
 self.addEventListener('message', (event) => {
@@ -24,7 +31,7 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  // Wipe all existing caches on activation so updated assets always load cleanly
+  // Delete ALL existing caches on activation for a guaranteed fresh shell
   event.waitUntil(
     caches
       .keys()
@@ -35,12 +42,27 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const data = event.notification?.data || {};
+  const route = data.route || 'home';
+  const targetUrl = data.url || `./index.html#${encodeURIComponent(route)}`;
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ('focus' in client) return client.focus();
+        if ('focus' in client) {
+          const focusPromise = client.focus();
+          return focusPromise.then((focused) => {
+            if (data.url && 'navigate' in focused) {
+              return focused.navigate(data.url).catch(() => {
+                focused.postMessage({ type: 'NOTIFICATION_NAVIGATE', route, url: targetUrl });
+              });
+            }
+            focused?.postMessage({ type: 'NOTIFICATION_NAVIGATE', route, url: targetUrl });
+            return focused;
+          });
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./index.html');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
       return undefined;
     })
   );
